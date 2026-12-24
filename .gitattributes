@@ -1,0 +1,5 @@
+* text=auto eol=lf
+*.json text eol=lf
+*.lisp text eol=lf
+*.asd text eol=lf
+*.ros text eol=lf
