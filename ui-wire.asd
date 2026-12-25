@@ -16,8 +16,6 @@
                "bordeaux-threads")
   :pathname "src"
   :serial t
-  ;; 0.3.0: a skeleton. The files of the credential store and of the attach rules
-  ;; are added to this list.
   :components ((:file "package")
                (:file "conditions")
                (:file "channel")
@@ -28,6 +26,8 @@
                (:file "admission")
                (:file "memory-channel")
                (:file "stream-channel")
+               (:file "credentials")
+               (:file "attach-policy")
                (:file "endpoint")
                (:file "view-tree")
                (:file "view"))
