@@ -3,6 +3,9 @@
 (defgeneric wire-listener-endpoint (listener)
   (:documentation "The endpoint LISTENER accepts views for."))
 
+(defgeneric wire-listener-hosts (listener)
+  (:documentation "The host names LISTENER is known by, a list of strings, or :ANY."))
+
 (defgeneric wire-listener-on-accept (listener)
   (:documentation "The function LISTENER calls with each new wire connection."))
 
@@ -12,12 +15,14 @@ After a stop it is the last one."))
 
 (defgeneric wire-listener-app (listener)
   (:documentation "LISTENER as a Clack app, to mount in a server of one's own, one with TLS for
-example. LISTENER need not be started for it. STOP-WIRE-LISTENER closes what came in here
-too, and later upgrades are answered 503."))
+example. LISTENER need not be started for it, but has to be made with the :HOSTS that server is
+reached by: a request for the wire that names another host is refused. STOP-WIRE-LISTENER
+closes what came in here too, and later upgrades are answered 503."))
 
 (defclass wire-listener ()
   ((endpoint :initarg :endpoint :reader wire-listener-endpoint)
    (host :initarg :host :reader listener-host)
+   (hosts :initarg :hosts :reader wire-listener-hosts)
    (asked-port :initarg :port :reader listener-asked-port)
    (port :initarg :port :reader wire-listener-port :writer (setf listener-port))
    (path :initarg :path :reader listener-path)
@@ -28,7 +33,8 @@ too, and later upgrades are answered 503."))
    (app :reader wire-listener-app :writer (setf listener-app))
    (lifecycle :initform (bt2:make-lock :name "ui-wire listener start") :reader listener-lifecycle
               :documentation "Held by a whole start or stop; taken before LOCK.")
-   (server :initform nil :accessor listener-server :documentation "Set under LIFECYCLE.")
+   (server :initform nil :accessor listener-server
+           :documentation "The server until it has stopped. Set under LIFECYCLE.")
    (lock :initform (bt2:make-lock :name "ui-wire listener") :reader listener-lock)
    (stopped :initform nil :accessor listener-stopped
             :documentation "True from a stop to the next start. Guarded by LOCK.")
@@ -96,6 +102,12 @@ too, and later upgrades are answered 503."))
        (request-header env "sec-websocket-key")
        (equal (request-header env "sec-websocket-version") "13")))
 
+(defun offers-wire-p (env)
+  "True when the handshake ENV offers the wire's subprotocol, or none at all."
+  (let ((offered (request-header env "sec-websocket-protocol")))
+    (or (null offered)
+        (ws-protocol:select-ws-protocol offered (list +wire-subprotocol+)))))
+
 (defun open-wire (listener env)
   "The response that upgrades the request ENV."
   (let* ((channel nil)
@@ -103,7 +115,8 @@ too, and later upgrades are answered 503."))
                                    :protocols (list +wire-subprotocol+)
                                    :on-connect (lambda (connection)
                                                  (setf channel (take-connection listener connection))))))
-    (cond ((not (wire:channel-open-p channel))
+    (cond ((null channel) response) ; the upgrade connected nobody and says why
+          ((not (wire:channel-open-p channel))
            (plain-answer 503 "The wire is closed."))
           ;; A delayed response writes the handshake, so it can fail after the endpoint has
           ;; the channel. Its return says nothing: an asynchronous server returns at once.
@@ -113,15 +126,21 @@ too, and later upgrades are answered 503."))
           (t response))))
 
 (defun answer-wire (listener env)
-  (if (upgrade-request-p env)
-      (let ((decision (origin-decision env (listener-origins listener))))
-        (if (eq (policy:decision-effect decision) :permit)
-            (open-wire listener env)
-            (plain-answer 403 (format nil "~A: ~A"
-                                      (policy:policy-rule-id (policy:decision-rule decision))
-                                      (policy:decision-feedback decision)))))
-      (plain-answer 426 "This is a WebSocket."
-                    :upgrade "websocket" :connection "Upgrade" :sec-websocket-version "13")))
+  (flet ((refusal (action)
+           (let ((decision (wire-decision action env (wire-listener-hosts listener)
+                                          (listener-origins listener))))
+             (unless (eq (policy:decision-effect decision) :permit)
+               (plain-answer 403 (format nil "~A: ~A"
+                                         (policy:policy-rule-id (policy:decision-rule decision))
+                                         (policy:decision-feedback decision)))))))
+    (or (refusal "ask")
+        (unless (upgrade-request-p env)
+          (plain-answer 426 "This is a WebSocket."
+                        :upgrade "websocket" :connection "Upgrade" :sec-websocket-version "13"))
+        (refusal "dial")
+        (unless (offers-wire-p env)
+          (plain-answer 400 (format nil "This WebSocket speaks ~A." +wire-subprotocol+)))
+        (open-wire listener env))))
 
 (defun answer (listener env)
   (let ((other-app (listener-other-app listener)))
@@ -131,72 +150,87 @@ too, and later upgrades are answered 503."))
 
 ;;; ---- Making, starting, stopping ----
 
-(defun loopback-host-p (host)
-  "True when only this machine reaches HOST: localhost, ::1 or an address in 127/8. Another
-name is not looked up, whatever it begins with."
-  (or (string-equal host "localhost")
-      (string= host "::1")
-      (let ((parts (uiop:split-string host :separator ".")))
-        (and (= (length parts) 4)
-             (every (lambda (part)
-                      (and (<= 1 (length part) 3) (every #'digit-char-p part)
-                           (<= (parse-integer part) 255)))
-                    parts)
-             (= (parse-integer (first parts)) 127)))))
-
-(defun make-wire-listener (endpoint &key (host "127.0.0.1") (port 0) (path "/ws") origins app
+(defun make-wire-listener (endpoint &key (host "127.0.0.1") (port 0) (path "/ws")
+                                      (hosts nil hosts-given) origins app
                                       (on-accept #'wire:wire-serve) backend)
   "A stopped listener for the views of ENDPOINT.
 
 HOST, PORT: where START-WIRE-LISTENER binds; port 0 is a free one. PATH: the wire's.
+HOSTS: every name the listener is reached by, strings without port or brackets, or :ANY. A
+request for the wire whose Host names another is refused. By default the loopback names when
+HOST is loopback, no name when HOST is a wildcard address, and otherwise HOST.
 ORIGINS: the origins, strings such as \"https://shell.example\", whose pages may dial
 besides the page this server served, or :ANY. A request without Origin does not come from
 a browser and may dial. APP: a Clack app for every other path; without it they are 404.
 ON-ACCEPT: called with each new WIRE-CONNECTION before the handshake is answered, so it
-has to return soon. The default WIRE-SERVE is for a run with a loop; for a run stepped by
-hand keep the connection and WIRE-PUMP it. BACKEND: a ws-protocol backend.
+has to return soon; when it signals, that socket is closed and its client gets a 500. The
+default WIRE-SERVE is for a run with a loop; for a run stepped by hand keep the connection
+and WIRE-PUMP it. BACKEND: a ws-protocol backend.
 
 The server speaks cleartext; for wss mount WIRE-LISTENER-APP in a server with TLS. When
-HOST is not loopback and ENDPOINT has no :AUTHENTICATE, WIRE-LISTENER-OPEN is signalled;
-CONTINUE makes the listener anyway."
+HOST or one of HOSTS is not loopback and ENDPOINT has no :AUTHENTICATE, WIRE-LISTENER-OPEN is
+signalled; CONTINUE makes the listener anyway."
   (check-type host string)
   (check-type port (integer 0 65535))
-  (check-type path string)
-  (check-type origins (or list (eql :any)))
-  (unless (or (loopback-host-p host) (wire:wire-endpoint-authenticated-p endpoint))
-    (cerror "Make the listener anyway." 'wire-listener-open :host host))
-  (let ((listener (make-instance 'wire-listener :endpoint endpoint :host host :port port :path path
-                                                :origins origins :other-app app
-                                                :on-accept on-accept :backend backend)))
-    (setf (listener-app listener) (lambda (env) (answer listener env)))
-    listener))
+  (check-type path (satisfies wire-path-p) "a path that begins with a slash")
+  (check-type origins (or (eql :any) (satisfies origin-list-p))
+              "a list of origins, SCHEME://HOST or SCHEME://HOST:PORT, or :ANY")
+  (check-type hosts (or (eql :any) (satisfies host-list-p))
+              "a list of host names without port, brackets or trailing dot, or :ANY")
+  (let* ((hosts (if hosts-given hosts (default-hosts host)))
+         (open (open-hosts host hosts)))
+    (unless (or (null open) (wire:wire-endpoint-authenticated-p endpoint))
+      (cerror "Make the listener anyway." 'wire-listener-open :hosts open))
+    (let ((listener (make-instance 'wire-listener :endpoint endpoint :host host :hosts hosts
+                                                  :port port :path path
+                                                  :origins origins :other-app app
+                                                  :on-accept on-accept :backend backend)))
+      (setf (listener-app listener) (lambda (env) (answer listener env)))
+      listener)))
 
 (defun start-wire-listener (listener)
   "Bind and listen. Returns LISTENER. One that runs is left as it is; one that was stopped
 starts again, with port 0 on another free port. A port that cannot be bound is
-http-server-protocol's HTTP-SERVER-ERROR."
+http-server-protocol's HTTP-SERVER-BIND-ERROR, and LISTENER is as it was."
   (bt2:with-lock-held ((listener-lifecycle listener))
-    (unless (wire-listener-running-p listener)
-      (bt2:with-lock-held ((listener-lock listener))
-        (setf (listener-stopped listener) nil))
-      (let ((server (server:serve (wire-listener-app listener)
-                                  :host (listener-host listener)
-                                  :port (listener-asked-port listener))))
-        (setf (listener-server listener) server
-              (listener-port listener) (server:server-port server)))))
+    ;; The app accepts before the server listens.
+    (let ((was-stopped (bt2:with-lock-held ((listener-lock listener))
+                         (shiftf (listener-stopped listener) nil)))
+          (running nil))
+      (unwind-protect
+           (progn
+             (unless (wire-listener-running-p listener)
+               (let ((server (server:serve (wire-listener-app listener)
+                                           :host (listener-host listener)
+                                           :port (listener-asked-port listener))))
+                 (setf (listener-server listener) server
+                       (listener-port listener) (server:server-port server))))
+             (setf running t))
+        (unless running
+          (bt2:with-lock-held ((listener-lock listener))
+            (setf (listener-stopped listener) was-stopped))))))
   listener)
+
+(defun close-channels (channels)
+  "Close every one of CHANNELS, also when the close of one does not return."
+  (when channels
+    (unwind-protect (wire:channel-close (first channels))
+      (close-channels (rest channels)))))
 
 (defun stop-wire-listener (listener)
   "Stop listening and close every channel LISTENER accepted, so each view reads :EOF and is
-away. Idempotent. Returns LISTENER."
+away. Idempotent. Returns LISTENER. When the server or a channel signals, the others are
+closed all the same; a server that did not stop is stopped by the next call."
   (bt2:with-lock-held ((listener-lifecycle listener))
-    (let ((server (shiftf (listener-server listener) nil))
-          (channels (bt2:with-lock-held ((listener-lock listener))
+    (let ((channels (bt2:with-lock-held ((listener-lock listener))
                       (setf (listener-stopped listener) t)
-                      (shiftf (listener-channels listener) '()))))
+                      (shiftf (listener-channels listener) '())))
+          (server (listener-server listener)))
       ;; The server does not close sockets that were upgraded.
-      (unwind-protect (when server (server:stop server))
-        (mapc #'wire:channel-close channels))))
+      (unwind-protect (when server
+                        (server:stop server)
+                        (setf (listener-server listener) nil))
+        (close-channels channels))))
   listener)
 
 (defmacro with-wire-listener ((var endpoint &rest keys) &body body)

@@ -120,6 +120,7 @@
                (:file "conditions")
                (:file "channel")
                (:file "dial")
+               (:file "names")
                (:file "origin")
                (:file "listener"))
   :in-order-to ((test-op (test-op "ui-wire/ws/tests"))))
@@ -131,10 +132,10 @@
                (:version "rove" "0.15.1") (:version "rove-fixtures" "0.1.2"))
   :pathname "tests/ws"
   :serial t
-  ;; The contract: this list is final.
   :components ((:file "package")
                (:file "ws-channel-test")
                (:file "ws-listener-test")
+               (:file "ws-review-test")
                (:file "ws-session-test"))
   :perform (test-op (o c)
                     (unless (symbol-call :rove :run-suite :ui-wire/ws/tests)

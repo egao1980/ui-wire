@@ -4,15 +4,20 @@
 ;;; dial any host, so the listener decides. ORIGIN-FACTS says what holds of the request;
 ;;; the policy decides on the facts alone and never sees a string a peer sent.
 
-(defparameter *origin-policy*
+(defparameter *wire-policy*
   (policy:parse-policy
-   '(policy:defpolicy wire-origins
+   '(policy:defpolicy wire-requests
      (:default (:forbid :id "origin-not-allowed" :feedback "This origin may not open the wire."))
+     (:forbid :id "host-not-known" :when (:host :foreign)
+      :feedback "This listener is not known by the host the request names.")
+     (:permit :id "wire-path" :action "ask")
      (:permit :id "no-origin" :action "dial" :when (:origin :absent))
-     (:permit :id "own-origin" :action "dial" :when (:origin :own))
+     (:permit :id "own-origin" :action "dial" :when (:and (:origin :own) (:host :known)))
      (:permit :id "listed-origin" :action "dial" :when (:origin :listed))
      (:permit :id "any-origin" :action "dial" :when (:origin :any))))
-  "The policy of the origins that may open the wire.")
+  "The policy of the requests for the wire's path: \"ask\" is any of them, \"dial\" a handshake.
+A page whose name was rebound to this machine sends an Origin that agrees with its Host, so
+the host has to be one the listener is known by.")
 
 (defun request-header (env name)
   "The value of the header NAME, in lower case, of the Clack request ENV, or NIL."
@@ -32,10 +37,13 @@ allows ORIGINS."
                                       (cons :any (eq origins :any)))
           when holds collect (list :origin fact))))
 
-(defun origin-decision (env origins)
-  "The policy-protocol decision on the origin of the request ENV."
-  (policy:evaluate-policy
-   *origin-policy*
-   (policy:make-policy-request
-    :action "dial"
-    :context (origin-facts (request-header env "origin") (request-header env "host") origins))))
+(defun wire-decision (action env hosts origins)
+  "The policy-protocol decision on ACTION for the request ENV at a listener known by HOSTS
+that allows ORIGINS."
+  (let ((host (request-header env "host")))
+    (policy:evaluate-policy
+     *wire-policy*
+     (policy:make-policy-request
+      :action action
+      :context (cons (list :host (host-fact host hosts))
+                     (origin-facts (request-header env "origin") host origins))))))

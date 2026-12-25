@@ -17,5 +17,6 @@ Contract: cl-stack docs/capabilities/ui.md, section \"ui-wire/ws contract\".")
    #:wire-listener #:make-wire-listener #:start-wire-listener #:stop-wire-listener
    #:with-wire-listener
    #:wire-listener-port #:wire-listener-url #:wire-listener-running-p
-   #:wire-listener-endpoint #:wire-listener-on-accept #:wire-listener-app
-   #:wire-listener-open))
+   #:wire-listener-endpoint #:wire-listener-hosts #:wire-listener-on-accept
+   #:wire-listener-app
+   #:wire-listener-open #:wire-listener-open-hosts))

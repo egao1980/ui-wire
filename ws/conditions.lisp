@@ -10,11 +10,13 @@
                      (wire-dial-error-url condition) (wire-dial-error-cause condition)))))
 
 (define-condition wire-listener-open (wire:wire-error)
-  ((host :initarg :host :reader listener-open-host))
+  ((hosts :initarg :hosts :reader wire-listener-open-hosts
+          :documentation "The hosts off loopback, a list of strings, or :ANY."))
   (:default-initargs :reason :open)
-  (:documentation "A listener on a host other machines can reach, in front of an endpoint that takes each
-hello's own claim. Restart CONTINUE makes the listener anyway.")
+  (:documentation "A listener bound to or known by a host other machines can reach, in front of an
+endpoint that takes each hello's own claim. Restart CONTINUE makes the listener anyway.")
   (:report (lambda (condition stream)
-             (format stream "ui-wire: a listener on ~A can be reached from the network, and its endpoint ~
-                             has no :AUTHENTICATE: whoever dials is believed."
-                     (listener-open-host condition)))))
+             (let ((hosts (wire-listener-open-hosts condition)))
+               (format stream "ui-wire: a listener on ~A can be reached from the network, and its ~
+                               endpoint has no :AUTHENTICATE: whoever dials is believed."
+                       (if (eq hosts :any) "any host" (format nil "~{~A~^, ~}" hosts)))))))
