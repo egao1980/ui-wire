@@ -93,7 +93,7 @@
                (:version "rove" "0.15.1") (:version "rove-fixtures" "0.1.2"))
   :pathname "tests"
   :serial t
-  ;; The contract: this list is final.
+  ;; The contract: this list is final, but for the tests a review adds.
   :components ((:file "package")
                (:file "value-test")
                (:file "message-test")
@@ -108,7 +108,8 @@
                ;; 0.3.0, wire 1.1: pairing and credentials.
                (:file "credential-test")
                (:file "pairing-test")
-               (:file "attach-policy-test"))
+               (:file "attach-policy-test")
+               (:file "pairing-review-test"))
   :perform (test-op (o c)
                     ;; RUN-SUITE, not RUN: ROVE:RUN calls LOAD-SYSTEM, a recursive OPERATE
                     ;; inside this perform. TEST-OP already loaded the system.
