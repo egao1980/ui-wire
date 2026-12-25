@@ -116,7 +116,12 @@
                "bordeaux-threads")
   :pathname "ws"
   :serial t
-  :components ((:file "package"))
+  :components ((:file "package")
+               (:file "conditions")
+               (:file "channel")
+               (:file "dial")
+               (:file "origin")
+               (:file "listener"))
   :in-order-to ((test-op (test-op "ui-wire/ws/tests"))))
 
 (defsystem "ui-wire/ws/tests"

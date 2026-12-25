@@ -1,5 +1,7 @@
 (defpackage #:ui-wire.ws
   (:use #:cl)
+  (:local-nicknames (#:wire #:ui-wire) (#:server #:http-server-protocol)
+                    (#:policy #:policy-protocol))
   (:nicknames #:stack-ui-wire-ws)
   (:documentation "The wire over a WebSocket: a channel on a ws-protocol connection, a dial for
 the view end and a listener for an endpoint.
