@@ -215,6 +215,9 @@ spaces and hyphens do not count; O is 0, I and L are 1."
   "The eight CHARACTERS of a code as a person reads them."
   (concatenate 'string (subseq characters 0 4) "-" (subseq characters 4)))
 
+(defparameter *no-digest* (make-array 32 :element-type '(unsigned-byte 8) :initial-element 0)
+  "What SPEND-CODE compares with when no code is live: the digest of nothing, and no secret.")
+
 (defun live-code (store now)
   "The PAIRING-CODE of STORE when it lives at NOW, or NIL. The caller has the lock."
   (let ((code (store-code store)))
@@ -253,14 +256,17 @@ see ISSUE-CREDENTIAL. The code is told here and never again."
 
 (defun spend-code (store text)
   "A view says the code TEXT. The PAIRING-CODE of STORE when that is it, which is spent now.
-Else NIL, and a try of the live code, if there is one."
+Else NIL, and a try of the live code, if there is one. Every call makes one digest and one
+comparison, so that the time of a refusal does not tell whether a code is live."
   (let* ((characters (entered-code text))
-         (digest (and characters (digest-of characters)))
+         (digest (digest-of (or characters "")))
          (now (store-time store)))
     (with-store (store)
-      (let ((code (live-code store now)))
+      (let* ((code (live-code store now))
+             (same (secrets-protocol:constant-time-equal
+                    digest (if code (code-digest code) *no-digest*))))
         (cond ((null code) nil)
-              ((and digest (secrets-protocol:constant-time-equal digest (code-digest code)))
+              ((and same characters)
                (setf (store-code store) nil)
                code)
               (t (when (>= (incf (code-tries code)) *code-tries*)
