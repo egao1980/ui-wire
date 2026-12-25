@@ -312,3 +312,35 @@
            (lambda (store run endpoint code)
              (declare (ignore store))
              (ok (equal (pair run endpoint (another-code code)) (list *code-refused*)))))))
+
+;;; ---- F6: a pairing whose welcome is not said ----
+
+(defvar *run-is-silent* nil
+  "True: the run attaches views and tells their transports nothing.")
+
+(defmethod ui:transport-link :around ((transport ui:ui-transport) run view link)
+  (declare (ignore run view link))
+  (unless *run-is-silent* (call-next-method)))
+
+(defmethod ui:transport-frame :around ((transport ui:ui-transport) run view kind ops commit)
+  (declare (ignore run view kind ops commit))
+  (unless *run-is-silent* (call-next-method)))
+
+(deftest a-pairing-with-no-welcome-leaves-no-credential
+  ;; A run that takes the view and does not link it, so that nobody is told the token.
+  (let ((store (clocked-store)))
+    (with-store-run (run endpoint store)
+      (let ((code (wire:issue-pairing-code store "phone")))
+        (multiple-value-bind (connection peer) (dial endpoint)
+          (say peer (list :type :hello :versions '(1) :minor 1 :pairing code))
+          (let ((*run-is-silent* t)) (wire:wire-pump connection))
+          (ok (null (hear-all peer)) "no welcome")
+          (ok (null (wire:list-credentials store)) "no credential that nobody was told")
+          (ok (not (wire:pairing-code-live-p store)) "the code is spent")
+          (testing "when the run links the view after all, it gets no frame and is given up"
+            (ui:ui-send '(:bump) run)
+            (turn run connection)
+            (let ((messages (hear-all peer)))
+              (ok (notany (lambda (message) (getf message :credential)) messages))
+              (ok (not (member :frame (types messages)))))
+            (ok (null (ui:ui-views run)))))))))
