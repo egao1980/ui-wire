@@ -238,3 +238,77 @@
           (testing "a view of a credential is not the function's to give"
             (ok (equal (return-to ours "one") *foreign-refused*))
             (ok (eql (getf (return-to ours laptop) :view) ours))))))))
+
+;;; ---- F5, Q4: death is final, whatever the clock says later ----
+
+(deftest an-expired-credential-stays-expired-when-the-clock-goes-back
+  (flet ((check (what observe)
+           ;; OBSERVE is the one thing that looks at the store while the credential is dead.
+           (testing what
+             (multiple-value-bind (store advance) (clocked-store)
+               (multiple-value-bind (token credential)
+                   (wire:issue-credential store "laptop" :life 60)
+                 (with-store-run (run endpoint store)
+                   (funcall advance 60)
+                   (funcall observe store run endpoint token credential)
+                   (funcall advance -30)
+                   (ok (eq (wire:credential-state credential) :expired))
+                   (ok (eq (outcome (answers run endpoint :token token :minor 1)) :expired))
+                   (ok (eq (outcome (answers run endpoint :token token)) :token))
+                   (testing "and revoked still wins"
+                     (wire:revoke-credential store credential)
+                     (ok (eq (wire:credential-state credential) :revoked)))))))))
+    (check "seen by credential-state"
+           (lambda (store run endpoint token credential)
+             (declare (ignore store run endpoint token))
+             (wire:credential-state credential)))
+    (check "seen by list-credentials"
+           (lambda (store run endpoint token credential)
+             (declare (ignore run endpoint token credential))
+             (wire:list-credentials store)))
+    (check "seen by a hello with its token"
+           (lambda (store run endpoint token credential)
+             (declare (ignore store credential))
+             (answers run endpoint :token token)))
+    (check "seen by a hello with another token"
+           (lambda (store run endpoint token credential)
+             (declare (ignore store token credential))
+             (answers run endpoint :token "guess")))))
+
+(deftest a-credential-nobody-saw-dead-is-alive
+  ;; Death is latched when it is seen, not foretold.
+  (multiple-value-bind (store advance) (clocked-store)
+    (let ((credential (nth-value 1 (wire:issue-credential store "laptop" :life 60))))
+      (funcall advance 59)
+      (ok (eq (wire:credential-state credential) :live))
+      (funcall advance -59)
+      (ok (eq (wire:credential-state credential) :live)))))
+
+(deftest a-dead-code-stays-dead-when-the-clock-goes-back
+  (flet ((check (what observe)
+           (testing what
+             (multiple-value-bind (store advance) (clocked-store)
+               (with-store-run (run endpoint store)
+                 (let ((code (wire:issue-pairing-code store "phone")))
+                   (funcall advance 120)
+                   (funcall observe store run endpoint code)
+                   (funcall advance -100)
+                   (ok (not (wire:pairing-code-live-p store)))
+                   (ok (equal (pair run endpoint code) (list *code-refused*)))
+                   (ok (null (wire:list-credentials store)))
+                   (testing "a new code lives"
+                     (let ((new (wire:issue-pairing-code store "phone")))
+                       (ok (wire:pairing-code-live-p store))
+                       (ok (eq (outcome (pair run endpoint new)) :welcome))))))))))
+    (check "seen by pairing-code-live-p"
+           (lambda (store run endpoint code)
+             (declare (ignore run endpoint code))
+             (ok (not (wire:pairing-code-live-p store)))))
+    (check "seen by a hello with the code"
+           (lambda (store run endpoint code)
+             (declare (ignore store))
+             (ok (equal (pair run endpoint code) (list *code-refused*)))))
+    (check "seen by a hello with another code"
+           (lambda (store run endpoint code)
+             (declare (ignore store))
+             (ok (equal (pair run endpoint (another-code code)) (list *code-refused*)))))))
