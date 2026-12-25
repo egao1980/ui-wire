@@ -10,10 +10,19 @@
                "bordeaux-threads")
   :pathname "src"
   :serial t
-  ;; A skeleton: the solver adds files after these.
   :components ((:file "package")
                (:file "conditions")
-               (:file "channel"))
+               (:file "channel")
+               (:file "names")
+               (:file "values")
+               (:file "fields")
+               (:file "messages")
+               (:file "admission")
+               (:file "memory-channel")
+               (:file "stream-channel")
+               (:file "endpoint")
+               (:file "view-tree")
+               (:file "view"))
   :in-order-to ((test-op (test-op "ui-wire/tests"))))
 
 (defsystem "ui-wire/conformance"
@@ -29,7 +38,10 @@
   :components ((:module "conformance"
                 :serial t
                 :components ((:file "package")
-                             (:file "harness")))
+                             (:file "harness")
+                             (:file "program")
+                             (:file "reference")
+                             (:file "runner")))
                (:module "data"
                 :pathname "tests/conformance"
                 :components

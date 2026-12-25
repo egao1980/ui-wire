@@ -4,7 +4,7 @@ The versioned wire between a [ui-protocol](https://github.com/egao1980/ui-protoc
 
 Contract: [ui.md, UW contract](https://github.com/egao1980/cl-stack/blob/main/docs/capabilities/ui.md#uw-contract).
 
-**Status:** the contract is written: the failing tests, the conformance data and the packages. The code is not built and nothing is published. `(asdf:test-system "ui-wire")` loads, runs and fails until it is.
+**Status:** 0.1.0, wire version 1.0: both ends, two channels and the conformance suite are built and pass their tests. Nothing is published yet.
 
 ## What the wire is
 
@@ -35,6 +35,43 @@ Lisp data travels as JSON by one table (a keyword is `{"$kw":"name"}`, a symbol 
 | `ui-wire` | `ui-wire` (nickname `stack-ui-wire`) | values and messages, the version rule, the admission rules, channels, the run end (`wire-endpoint`), the view end (`wire-view`), conditions |
 | `ui-wire/conformance` | `ui-wire.conformance` | the conformance program, the script runner, the data files |
 | `ui-wire/tests` | `ui-wire/tests` | the Rove tests |
+
+## Use
+
+A run behind an endpoint, and a view that knows it only through a channel:
+
+```lisp
+(asdf:load-system "ui-wire/conformance")   ; for a program to show; ui-wire alone is enough for yours
+
+(defvar *run*)
+(defvar *endpoint*)
+(multiple-value-setq (*run* *endpoint*) (ui-wire.conformance:make-conformance-run :run-id "run-1"))
+;; for a run of your own: (ui-wire:make-wire-endpoint run :authenticate #'who)
+
+(defvar *view* (ui-wire:make-wire-view :principal "Ada" :reports '((:change . :value))))
+(defvar *connection*)
+(multiple-value-bind (ours theirs) (ui-wire:make-memory-channel-pair)
+  (setf *connection* (ui-wire:wire-accept *endpoint* ours))
+  (ui-wire:wire-view-connect *view* theirs))     ; says hello
+
+(ui-wire:wire-pump *connection*)                 ; => 1, the hello: welcome and the tree go out
+(ui-wire:wire-view-pump *view*)                  ; => 2
+(ui-wire:wire-view-link *view*)                  ; => :CONNECTED
+
+(ui-wire:wire-view-fire *view* '("w" "name") :change "Ada")  ; => (:ID 1 :STATUS :SENT)
+(ui-wire:wire-pump *connection*)                 ; => 2, the ack of the tree and the event
+(stack-ui-headless:ui-step *run*)                ; the run commits
+(ui-wire:wire-pump *connection*)                 ; => 0, writes the frame
+(ui-wire:wire-view-pump *view*)                  ; => 2, the results and the frame
+(ui-wire:wire-view-results *view*)               ; => ((:ID 1 :STATUS :APPLIED))
+(ui-wire:wire-view-commit *view*)                ; => 2
+(stack-ui:ui-stop *run*)
+```
+
+- **The run end.** `wire-pump` belongs on the UI thread. A run with a loop uses `wire-serve` instead: one reader thread that hands every message to the run. An endpoint that faces a network needs `:authenticate`, a function of the hello that returns a principal, a name, `T` or NIL. Without it every claim is believed.
+- **Channels.** `make-memory-channel-pair` (one image) and `make-stream-channel` (JSON Lines over two character streams, which it closes). Another transport is a subclass of `wire-channel` with methods on `channel-send`, `channel-receive`, `channel-close` and `channel-open-p`. `channel-send` runs on the UI thread: a channel that can block has to buffer.
+- **Admission.** What an end does with a message in a state is a logic-protocol rule set. `(wire-admission-rules)` returns it and `:admission-rules` takes it with your own rules added; `(wire-admission-table)` shows it resolved.
+- **Conditions.** All are `wire-error`s: `wire-encode-error` (`use-value`: another datum), `wire-decode-error` (`use-value` for an unknown symbol), `wire-channel-closed`, and at the view end `wire-refused` (`continue`, or `use-value` with other versions). At the run end nothing a peer sends is signalled: it is answered.
 
 ## The conformance suite
 

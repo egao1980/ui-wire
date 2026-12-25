@@ -28,3 +28,12 @@
   ((versions :initarg :versions :initform nil :reader wire-error-versions))
   (:documentation "The run end refused the view's hello. Signalled from WIRE-VIEW-PUMP with
 the restarts CONTINUE and USE-VALUE (a list of major versions)."))
+
+(loop for (reader text)
+        in '((wire-error-reason "The reason of a WIRE-ERROR, a keyword.")
+             (wire-error-text "The sentence that explains a WIRE-ERROR, or NIL.")
+             (wire-error-datum "The datum of a WIRE-ENCODE-ERROR: it has no wire form.")
+             (wire-error-source "The text or the JSON tree a WIRE-DECODE-ERROR is about.")
+             (wire-error-channel "The closed channel of a WIRE-CHANNEL-CLOSED.")
+             (wire-error-versions "The majors the run of a WIRE-REFUSED speaks, or NIL."))
+      do (setf (documentation reader 'function) text))
