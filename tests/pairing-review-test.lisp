@@ -62,3 +62,85 @@
               (ok (wait-until (lambda () (null (set-difference (reader-threads) before)))
                               :run run :seconds 5)
                   "the reader is gone"))))))))
+
+;;; ---- F4: a view that is away ----
+
+(defun view-ids (run)
+  (mapcar (lambda (view) (getf view :id)) (ui:ui-views run)))
+
+(defun attach-and-drop (run endpoint &rest hello)
+  "Attach a view with HELLO and drop its channel. Returns its id."
+  (multiple-value-bind (connection peer) (apply #'attach run endpoint hello)
+    (let ((view (wire:wire-connection-view connection)))
+      (wire:channel-close peer)
+      (turn run connection)
+      view)))
+
+(deftest-parametrize an-away-view-does-not-outlive-its-credential
+    ((how) :ids ("revoked" "expired")
+     (:revoke)
+     (:expire))
+  (multiple-value-bind (store advance) (clocked-store)
+    (multiple-value-bind (token credential)
+        (wire:issue-credential store "laptop" :principal "Ada" :life 60)
+      (let ((phone (wire:issue-credential store "phone" :principal "Ada")))
+        (with-store-run (run endpoint store)
+          (flet ((die ()
+                   (ecase how
+                     (:revoke (wire:revoke-credential store credential))
+                     (:expire (funcall advance 60)))))
+            (let ((view (attach-and-drop run endpoint :token token :minor 1))
+                  (kept (attach-and-drop run endpoint :token phone :minor 1)))
+              (turn run)
+              (ok (equal (sort (view-ids run) #'<) (list view kept))
+                  "with a live credential a view stays away as long as the run lets it")
+              (die)
+              (testing "a hello that names it, with another live credential of its principal"
+                (ok (equal (outcome (answers run endpoint :token phone :minor 1
+                                                          :view view :run "run-1"))
+                           :denied))
+                (ok (equal (view-ids run) (list kept)) "it is given up, the other is not"))
+              (testing "the other comes back"
+                (ok (eql (getf (first (answers run endpoint :token phone :minor 1
+                                                            :view kept :run "run-1"))
+                               :view)
+                         kept))))))))))
+
+(deftest any-check-gives-an-away-view-with-a-dead-credential-up
+  (flet ((check (act)
+           ;; A view of the laptop is away, one of the phone is attached. The laptop's
+           ;; credential dies, then ACT happens. Returns whose views are left.
+           (let ((store (clocked-store)))
+             (multiple-value-bind (token credential) (wire:issue-credential store "laptop")
+               (let ((phone (wire:issue-credential store "phone")))
+                 (with-store-run (run endpoint store)
+                   (attach-and-drop run endpoint :token token)
+                   (let ((connection (attach run endpoint :token phone)))
+                     (wire:revoke-credential store credential)
+                     (funcall act run endpoint connection token)
+                     (equal (view-ids run) (list (wire:wire-connection-view connection))))))))))
+    (ok (check (lambda (run endpoint connection token)
+                 (declare (ignore run endpoint token))
+                 (wire:wire-pump connection)))
+        "a pump of another connection")
+    (ok (check (lambda (run endpoint connection token)
+                 (declare (ignore connection))
+                 (answers run endpoint :token token)))
+        "the dead token itself, in a hello that names no view")
+    (ok (check (lambda (run endpoint connection token)
+                 (declare (ignore connection token))
+                 (answers run endpoint :token "guess")))
+        "any hello")))
+
+(deftest a-frame-gives-the-away-views-of-a-dead-credential-up
+  ;; Nothing is pumped after the revocation: the frame of one session finds the credential
+  ;; dead, and the other view that attached with it is away.
+  (let ((store (clocked-store)))
+    (multiple-value-bind (token credential) (wire:issue-credential store "laptop")
+      (with-store-run (run endpoint store)
+        (attach-and-drop run endpoint :token token)
+        (attach run endpoint :token token)
+        (wire:revoke-credential store credential)
+        (ui:ui-send '(:bump) run)
+        (dotimes (i 3) (hl:ui-step run))
+        (ok (null (ui:ui-views run)))))))
