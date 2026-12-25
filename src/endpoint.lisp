@@ -538,21 +538,26 @@ is attached and nothing is in the store. The code stays spent."
 (defun attach-paired (connection code attach)
   "Call ATTACH, which attaches the view of CONNECTION or refuses it, with the credential that
 a view which said CODE is given. Its token goes to the welcome (see PAIRED-TOKEN) and nowhere
-else. When no welcome comes of it, whatever the reason, the store has no such credential."
+else. The credential stays only when a welcome told the token and the hello was not refused
+after it. Whatever else happens, the store has no such credential, and it is dead."
   (multiple-value-bind (token credential) (paired-credential connection code)
     (when credential
       (setf (connection-credential connection) credential)
-      (let ((welcomed-p nil))
+      (let ((told-p nil)
+            (welcomed-p nil))
         (unwind-protect
              (progn
                (handler-bind ((welcome-wanted
                                 (lambda (condition)
                                   ;; A program may pump another connection meanwhile.
                                   (when (eq (welcome-wanted-connection condition) connection)
+                                    (setf told-p t)
                                     (use-value token condition)))))
                  (funcall attach))
-               ;; REFUSE takes the credential away.
-               (setf welcomed-p (eq (connection-credential connection) credential)))
+               ;; A welcome that could not be written left by a condition. REFUSE takes the
+               ;; credential away.
+               (setf welcomed-p (and told-p
+                                     (eq (connection-credential connection) credential))))
           (unless welcomed-p
             (drop-credential (wire-endpoint-credentials (connection-endpoint connection))
                              credential)))))))
