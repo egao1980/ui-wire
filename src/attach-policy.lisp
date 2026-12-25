@@ -44,8 +44,9 @@ action is \"attach\"; the facts are in the context:
   (:principal P)   :same or :other, for an :own view
 
 The id of a rule that forbids is the reason of the refusal when the wire has such a reason,
-else the reason is DENIED; its feedback is the text. :ATTACH-RULES of MAKE-WIRE-ENDPOINT are
-laid on these and can only forbid more."
+else the reason is DENIED; its feedback is the text. On a channel of minor 0 the ids PAIRING,
+EXPIRED and REVOKED, reasons of 1.1, are told as TOKEN. :ATTACH-RULES of MAKE-WIRE-ENDPOINT
+are laid on these and can only forbid more."
   *attach-policy*)
 
 (defun attach-policy-with (rules)
@@ -57,6 +58,11 @@ laid on these and can only forbid more."
 (defparameter *refusal-reasons*
   '(:version :pairing :expired :revoked :token :ended :denied :malformed :not-attached)
   "The reasons of a REFUSED.")
+
+(defparameter *reasons-in-1.0*
+  '((:pairing . :token) (:expired . :token) (:revoked . :token))
+  "The reasons 1.1 added, each with the one an end of 1.0 is told in its place. The built-in
+rules see to that themselves; a program's rule may have the id of any reason.")
 
 (defparameter *refusals*
   '((:malformed . "no message")
@@ -76,7 +82,7 @@ laid on these and can only forbid more."
 
 (defun attach-verdict (policy facts)
   "What POLICY decides on FACTS: :RETURN or :NEW-VIEW, the permit that holds; or :REFUSE, the
-reason and the text."
+reason, one that the minor of the channel has, and the text."
   (let* ((decision (policy-protocol:evaluate-policy
                     policy
                     (policy-protocol:make-policy-request :action "attach" :context facts)))
@@ -85,6 +91,9 @@ reason and the text."
     (flet ((named (keywords) (find id keywords :key #'wire-name :test #'equal)))
       (or (and (eq (policy-protocol:decision-effect decision) :permit)
                (named '(:return :new-view)))
-          (let ((reason (or (named *refusal-reasons*) :denied)))
+          (let* ((named (or (named *refusal-reasons*) :denied))
+                 (reason (or (and (eql (second (assoc :minor facts)) 0)
+                                  (cdr (assoc named *reasons-in-1.0*)))
+                             named)))
             (values :refuse reason (or (policy-protocol:decision-feedback decision)
                                        (refusal-text reason))))))))

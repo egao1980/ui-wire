@@ -143,7 +143,7 @@ The code lives 120 seconds, works once and dies at the fifth failed try. A store
 ;; a new view is told: refused, reason denied, "denied: no new views today"
 ```
 
-The id of a rule that is a reason of the wire (`ended`, `token`, …) becomes the reason of the refusal; any other id is told as `denied`.
+The id of a rule that is a reason of the wire (`ended`, `token`, …) becomes the reason of the refusal; any other id is told as `denied`. An end of 1.0 is never told a reason of 1.1: when your rule has the id `pairing`, `expired` or `revoked`, a hello without `minor` is refused with `token`. The text is your rule's feedback either way.
 
 **Limits.**
 
