@@ -98,7 +98,7 @@ An endpoint with a store never takes a hello's own `principal`, so a listener of
 - Where it may go: the stdin of a child process, a file only its user can read, the memory of a page. Not a command line, an environment variable, a URL or a log, which others can read.
 - It lives thirty days, or the seconds of `:life`; `:life nil` is no end. `:principal` is `(kind name)`, a person's name, or NIL for the run's default.
 - `(revoke-credential *store* credential-or-id)` ends it, `list-credentials` lists all, and `credential-state` is `:live`, `:expired` or `:revoked`.
-- A session lives as long as the credential it attached with. When that is revoked or expires, the view is told `link detached`, its channel is closed and the run gives it up: at the next pump, message or frame of that connection. A connection under `wire-serve` is looked at four times a second, so its session ends also when neither side says anything.
+- A session lives as long as the credential it attached with. When that is revoked or expires, the view is told `link detached`, its channel is closed and the run gives it up: at the next pump, message or frame of that connection. A connection under `wire-serve` is looked at four times a second, so its session ends also when neither side says anything. A view whose channel had dropped does not outlive its credential either: the next pump, message or hello at the endpoint gives it up, and its id does not come back.
 
 **A pairing.** The run shows a short code, the person types it into the view, and the view is given a token of its own:
 

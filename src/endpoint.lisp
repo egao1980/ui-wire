@@ -82,6 +82,8 @@ attach, with no store, and when :AUTHENTICATE accepted the hello."))
   ((endpoint :initarg :endpoint :reader transport-endpoint)
    (claimed :initarg :claimed :reader transport-claimed
             :documentation "False when the view was attached with no principal: the run's default.")
+   (credential :initarg :credential :reader transport-credential
+               :documentation "The CREDENTIAL that attached the view, or NIL. No secret.")
    (view :initform nil :accessor transport-view)
    (connection :initform nil :accessor transport-connection
                :documentation "The channel the view has now, or NIL.")
@@ -367,14 +369,28 @@ long as the credential it attached with; an end of 1.0 knows only :CLOSED."
   (when (and (ui-protocol:ui-run-live-p run) (attached-view run view))
     (ui-protocol:ui-detach-view run view)))
 
+(defun end-dead-views (endpoint)
+  "UI thread, outside a commit: every view ENDPOINT attached with a credential that is dead by
+now is given up, also one that is away."
+  (let ((transports (bordeaux-threads:with-lock-held ((endpoint-lock endpoint))
+                      (loop for transport being the hash-values of (endpoint-transports endpoint)
+                            when (transport-credential transport) collect transport))))
+    ;; The clock of a store is a program's: it is asked without the lock.
+    (dolist (transport transports)
+      (unless (eq (credential-state (transport-credential transport)) :live)
+        (let ((connection (transport-connection transport)))
+          (part transport (or (and connection (session-over connection)) :closed))
+          (give-up (wire-endpoint-run endpoint) (transport-view transport)))))))
+
 (defun end-session (connection)
-  "UI thread, outside a commit: end the session on CONNECTION if it is over. True when it
-was."
+  "UI thread, outside a commit: end the session on CONNECTION if it is over, and give up what
+a dead credential left at its endpoint. True when the session was over."
   (let ((reason (session-over connection)))
     (when reason
       (part (connection-transport connection) reason)
-      (give-up (connection-run connection) (wire-connection-view connection))
-      t)))
+      (give-up (connection-run connection) (wire-connection-view connection)))
+    (end-dead-views (connection-endpoint connection))
+    (and reason t)))
 
 (defmethod ui-protocol:transport-frame ((transport wire-transport) run view kind ops commit)
   (greet transport run view)
@@ -386,7 +402,10 @@ was."
              (part transport over)
              ;; This is inside the run's commit, where no view can be given up.
              (when (ui-protocol:ui-run-live-p run)
-               (ui-protocol:ui-run-enqueue-call run (lambda () (give-up run view)))))
+               (ui-protocol:ui-run-enqueue-call
+                run (lambda ()
+                      (give-up run view)
+                      (end-dead-views (transport-endpoint transport))))))
             (t (hand-over transport run view kind ops commit)
                (when (eq kind :end) (part transport :ended)))))))
 
@@ -563,8 +582,10 @@ session is not over already."
 gave ID up."
   (let* ((endpoint (connection-endpoint connection))
          (run (wire-endpoint-run endpoint))
-         (transport (make-instance 'wire-transport :endpoint endpoint
-                                                   :claimed (and principal t))))
+         (transport (make-instance 'wire-transport
+                                   :endpoint endpoint
+                                   :claimed (and principal t)
+                                   :credential (connection-credential connection))))
     (take-channel connection transport hello)
     (flet ((deny (reason &optional text)
              (leave-channel connection transport)
@@ -583,7 +604,7 @@ gave ID up."
         (ui-protocol:ui-unknown-view ()
           (if any-id-p
               (progn (leave-channel connection transport)
-                     (attach-new connection hello principal nil nil))
+                (attach-new connection hello principal nil nil))
               (deny :denied "the run gave the view up, and its id is not used again")))
         ;; An id, a root or a principal that is none.
         (type-error () (deny :malformed "the hello asks for a view that cannot be"))))))
