@@ -1,0 +1,21 @@
+{
+  "name": "bye",
+  "end": "run",
+  "about": "bye closes the view on purpose: the run gives it up and closes the channel, with no link message. Its id is not used again: a hello that names it is refused denied.",
+  "steps": [
+    {"send": {"type": "hello", "versions": [1], "principal": "Ada"}},
+    {"expect": {"type": "welcome", "run": {"$bind": "run"}, "view": {"$bind": "view"}, "commit": 1}},
+    {"expect": {"type": "frame", "kind": "tree", "commit": 1}},
+    {"send": {"type": "bye"}},
+    {"expect-closed": true},
+    {"do": "connect"},
+    {"send": {"type": "hello", "versions": [1], "principal": "Ada", "view": {"$ref": "view"}, "run": {"$ref": "run"}}},
+    {"expect": {"type": "refused", "reason": "denied"}},
+    {"expect-closed": true},
+    {"do": "connect"},
+    {"send": {"type": "hello", "versions": [1], "principal": "Ada"}},
+    {"expect": {"type": "welcome", "view": 2, "commit": 1}},
+    {"expect": {"type": "frame", "kind": "tree", "commit": 1}},
+    {"expect-none": true}
+  ]
+}

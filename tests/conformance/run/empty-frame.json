@@ -1,0 +1,20 @@
+{
+  "name": "empty-frame",
+  "end": "run",
+  "about": "A view of one subtree (root) is sent that node as its one root. A commit that changes nothing it shows is still a frame, with no op, so the view's commit follows the run's.",
+  "steps": [
+    {"send": {"type": "hello", "versions": [1], "principal": "Ada", "root": ["w", "count"]}},
+    {"expect": {"type": "welcome", "view": 1, "class": "full", "commit": 1, "root": ["w", "count"]}},
+    {"expect": {"type": "frame", "kind": "tree", "commit": 1, "seen": 0,
+                "ops": [
+                  ["create", 4, "ui-protocol:text", ["string", "0", "enabled", true, "visible", true, "a11y", null]],
+                  ["insert", 0, 4, 0]],
+                "keys": [[4, "count"]],
+                "rules": []}},
+    {"do": "message", "message": [{"$kw": "rename"}, "Bo"]},
+    {"expect": {"type": "frame", "kind": "ops", "commit": 2, "from": 1, "seen": 0, "ops": []}},
+    {"do": "message", "message": [{"$kw": "bump"}]},
+    {"expect": {"type": "frame", "kind": "ops", "commit": 3, "from": 2, "ops": [["set", 4, "string", "1"]]}},
+    {"expect-none": true}
+  ]
+}

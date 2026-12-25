@@ -1,0 +1,33 @@
+{
+  "name": "break-return",
+  "end": "run",
+  "about": "A channel that drops leaves the view away; a hello on a new channel that names the view id, the run id and the commit the view has brings it back. The run answers welcome, then the ops since that commit while it keeps them (this run keeps one commit), else the tree. Without a commit the run counts from the last frame it handed over.",
+  "setup": {"commit-history": 1},
+  "steps": [
+    {"send": {"type": "hello", "versions": [1], "principal": "Ada"}},
+    {"expect": {"type": "welcome", "run": {"$bind": "run"}, "view": {"$bind": "view"}, "commit": 1}},
+    {"expect": {"type": "frame", "kind": "tree", "commit": 1}},
+    {"do": "break"},
+    {"do": "message", "message": [{"$kw": "bump"}]},
+    {"do": "connect"},
+    {"send": {"type": "hello", "versions": [1], "principal": "Ada", "view": {"$ref": "view"}, "run": {"$ref": "run"}, "commit": 1}},
+    {"expect": {"type": "welcome", "run": {"$ref": "run"}, "view": {"$ref": "view"}, "class": "full", "commit": 2}},
+    {"expect": {"type": "frame", "kind": "ops", "commit": 2, "from": 1, "seen": 0, "ops": [["set", 4, "string", "1"]]}},
+    {"expect-none": true},
+    {"do": "break"},
+    {"do": "message", "message": [{"$kw": "bump"}]},
+    {"do": "message", "message": [{"$kw": "bump"}]},
+    {"do": "connect"},
+    {"send": {"type": "hello", "versions": [1], "principal": "Ada", "view": {"$ref": "view"}, "run": {"$ref": "run"}, "commit": 2}},
+    {"expect": {"type": "welcome", "view": {"$ref": "view"}, "commit": 4}},
+    {"expect": {"type": "frame", "kind": "tree", "commit": 4, "from": null, "keys": [[1, "w"], [2, "name"], [3, "save"], [4, "count"], [5, "ask"]]}},
+    {"expect-none": true},
+    {"do": "break"},
+    {"do": "message", "message": [{"$kw": "bump"}]},
+    {"do": "connect"},
+    {"send": {"type": "hello", "versions": [1], "principal": "Ada", "view": {"$ref": "view"}, "run": {"$ref": "run"}}},
+    {"expect": {"type": "welcome", "view": {"$ref": "view"}, "commit": 5}},
+    {"expect": {"type": "frame", "kind": "ops", "commit": 5, "from": 4, "ops": [["set", 4, "string", "4"]]}},
+    {"expect-none": true}
+  ]
+}

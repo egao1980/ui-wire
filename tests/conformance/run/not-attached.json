@@ -1,0 +1,31 @@
+{
+  "name": "not-attached",
+  "end": "run",
+  "about": "Before an accepted hello the run handles nothing else: any other message, known or not, is refused not-attached and the channel is closed. Text that is no message is refused malformed.",
+  "steps": [
+    {"send": {"type": "ping", "n": 1}},
+    {"expect": {"type": "refused", "reason": "not-attached"}},
+    {"expect-closed": true},
+    {"do": "connect"},
+    {"send": {"type": "events", "events": [{"id": 1, "handle": 2, "event": "change", "payload": ["Ada"]}]}},
+    {"expect": {"type": "refused", "reason": "not-attached"}},
+    {"expect-closed": true},
+    {"do": "connect"},
+    {"send": {"type": "flurb"}},
+    {"expect": {"type": "refused", "reason": "not-attached"}},
+    {"expect-closed": true},
+    {"do": "connect"},
+    {"send": "this is not JSON"},
+    {"expect": {"type": "refused", "reason": "malformed"}},
+    {"expect-closed": true},
+    {"do": "connect"},
+    {"send": {"type": "hello"}},
+    {"expect": {"type": "refused", "reason": "malformed"}},
+    {"expect-closed": true},
+    {"do": "connect"},
+    {"send": {"type": "hello", "versions": [1]}},
+    {"expect": {"type": "welcome", "view": 1}},
+    {"expect": {"type": "frame", "kind": "tree", "commit": 1}},
+    {"expect-none": true}
+  ]
+}

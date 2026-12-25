@@ -1,0 +1,30 @@
+{
+  "name": "restoration",
+  "end": "run",
+  "about": "A restoration report is kept by the run under the view's id and causes no frame. When the view comes back the run sends the record after the welcome and its frame. An entry the run cannot keep is answered with error malformed.",
+  "steps": [
+    {"send": {"type": "hello", "versions": [1], "principal": "Ada"}},
+    {"expect": {"type": "welcome", "run": {"$bind": "run"}, "view": {"$bind": "view"}, "commit": 1}},
+    {"expect": {"type": "frame", "kind": "tree", "commit": 1}},
+    {"send": {"type": "restoration", "entries": [[["w", "name"], ["caret", 3]], [["w"], ["width", 640, "height", 480]]]}},
+    {"expect-none": true},
+    {"send": {"type": "restoration", "entries": [[["w", "name"], ["caret", 5, "selection", [1, 4]]]]}},
+    {"expect-none": true},
+    {"send": {"type": "restoration", "entries": [[[], ["caret", 1]]]}},
+    {"expect": {"type": "error", "reason": "malformed", "of": "restoration"}},
+    {"do": "break"},
+    {"do": "connect"},
+    {"send": {"type": "hello", "versions": [1], "principal": "Ada", "view": {"$ref": "view"}, "run": {"$ref": "run"}, "commit": 1}},
+    {"expect": {"type": "welcome", "view": {"$ref": "view"}, "commit": 1}},
+    {"expect": {"type": "frame", "kind": "ops", "commit": 1, "from": 1, "ops": []}},
+    {"expect": {"type": "restoration", "entries": [[["w", "name"], ["caret", 5, "selection", [1, 4]]], [["w"], ["width", 640, "height", 480]]]}},
+    {"send": {"type": "restoration", "entries": [[["w"], ["width", 800]]], "replace": true}},
+    {"do": "break"},
+    {"do": "connect"},
+    {"send": {"type": "hello", "versions": [1], "principal": "Ada", "view": {"$ref": "view"}, "run": {"$ref": "run"}, "commit": 1}},
+    {"expect": {"type": "welcome", "view": {"$ref": "view"}}},
+    {"expect": {"type": "frame", "kind": "ops", "commit": 1}},
+    {"expect": {"type": "restoration", "entries": [[["w"], ["width", 800]]]}},
+    {"expect-none": true}
+  ]
+}

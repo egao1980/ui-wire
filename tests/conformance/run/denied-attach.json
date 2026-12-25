@@ -1,0 +1,11 @@
+{
+  "name": "denied-attach",
+  "end": "run",
+  "about": "A run that admits no view (view access none) refuses the hello with reason denied and closes the channel. Nothing is attached.",
+  "setup": {"view-access": "none"},
+  "steps": [
+    {"send": {"type": "hello", "versions": [1], "principal": "Ada"}},
+    {"expect": {"type": "refused", "reason": "denied"}},
+    {"expect-closed": true}
+  ]
+}

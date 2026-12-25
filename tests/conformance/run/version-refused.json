@@ -1,0 +1,15 @@
+{
+  "name": "version-refused",
+  "end": "run",
+  "about": "A hello that lists no major version the run speaks is refused with reason version and the majors the run speaks; the run then closes the channel. A hello that lists several majors gets the highest common one.",
+  "steps": [
+    {"send": {"type": "hello", "versions": [2, 3]}},
+    {"expect": {"type": "refused", "reason": "version", "versions": [1]}},
+    {"expect-closed": true},
+    {"do": "connect"},
+    {"send": {"type": "hello", "versions": [3, 1, 2]}},
+    {"expect": {"type": "welcome", "version": [1, 0], "view": 1}},
+    {"expect": {"type": "frame", "kind": "tree"}},
+    {"expect-none": true}
+  ]
+}

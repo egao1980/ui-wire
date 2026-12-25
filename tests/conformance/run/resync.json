@@ -1,0 +1,29 @@
+{
+  "name": "resync",
+  "end": "run",
+  "about": "resync asks for the frame from a commit: the ops since then while the run keeps them, with from the commit asked; the tree for no commit and for a commit the run never reached.",
+  "steps": [
+    {"send": {"type": "hello", "versions": [1], "principal": "Ada"}},
+    {"expect": {"type": "welcome", "view": 1, "commit": 1}},
+    {"expect": {"type": "frame", "kind": "tree", "commit": 1}},
+    {"do": "message", "message": [{"$kw": "bump"}]},
+    {"expect": {"type": "frame", "kind": "ops", "commit": 2, "from": 1}},
+    {"do": "message", "message": [{"$kw": "bump"}]},
+    {"expect": {"type": "frame", "kind": "ops", "commit": 3, "from": 2}},
+    {"send": {"type": "resync", "commit": 1}},
+    {"expect": {"type": "frame", "kind": "ops", "commit": 3, "from": 1, "seen": 0, "ops": [["set", 4, "string", "1"], ["set", 4, "string", "2"]]}},
+    {"send": {"type": "resync", "commit": 3}},
+    {"expect": {"type": "frame", "kind": "ops", "commit": 3, "from": 3, "ops": []}},
+    {"send": {"type": "resync"}},
+    {"expect": {"type": "frame", "kind": "tree", "commit": 3, "from": null, "keys": [[1, "w"], [2, "name"], [3, "save"], [4, "count"], [5, "ask"]],
+                "rules": [
+                  {"handle": 2, "event": "change", "offline": "queue"},
+                  {"handle": 3, "event": "click", "offline": "block"},
+                  {"handle": 5, "event": "click", "offline": "queue"}]}},
+    {"send": {"type": "resync", "commit": 9}},
+    {"expect": {"type": "frame", "kind": "tree", "commit": 3, "from": null}},
+    {"do": "message", "message": [{"$kw": "bump"}]},
+    {"expect": {"type": "frame", "kind": "ops", "commit": 4, "from": 3, "ops": [["set", 4, "string", "3"]]}},
+    {"expect-none": true}
+  ]
+}

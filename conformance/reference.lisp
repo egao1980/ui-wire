@@ -1,0 +1,170 @@
+(in-package #:ui-wire.conformance)
+
+;;; The reference ends of this image as ends under test: the harness an
+;;; implementation in another language or image writes for itself.
+
+(defun member-value (object name &optional (default :null))
+  "The value of the key NAME of a JSON object, or DEFAULT."
+  (let ((member (assoc name (json-protocol:json-members object) :test #'string=)))
+    (if member (cdr member) default)))
+
+(defun null-tree-p (tree)
+  (eq (json-protocol:json-kind tree) :null))
+
+(defun setup-options (setup readers)
+  "The plist of the keys SETUP has. READERS: (name keyword function) each."
+  (loop for (name keyword reader) in readers
+        for value = (if setup (member-value setup name) :null)
+        unless (null-tree-p value)
+          append (list keyword (funcall reader value))))
+
+;;; ---- The run end ----
+
+(defclass run-harness ()
+  ((run :accessor harness-run)
+   (endpoint :accessor harness-endpoint)
+   (connections :initform '() :accessor harness-connections)
+   (peer :initform nil :accessor harness-peer :documentation "The suite's end of the last channel."))
+  (:documentation "The run end of this image under test: the conformance program on a
+headless run behind an endpoint."))
+
+(defun token-check (token)
+  "An AUTHENTICATE that accepts a hello with TOKEN only, and takes its principal."
+  (lambda (hello)
+    (and (equal (getf hello :token) token)
+         (getf hello :principal t))))
+
+(defmethod initialize-instance :after ((harness run-harness) &key setup)
+  (multiple-value-bind (run endpoint)
+      (apply #'make-conformance-run
+             (setup-options setup `(("view-access" :view-access ,#'ui-wire:wire-keyword)
+                                    ("token" :authenticate ,#'token-check)
+                                    ("away-timeout" :away-timeout ,#'identity)
+                                    ("commit-history" :commit-history ,#'identity))))
+    (setf (harness-run harness) run
+          (harness-endpoint harness) endpoint)))
+
+(defmethod conformance-connect ((harness run-harness))
+  (multiple-value-bind (ours theirs) (ui-wire:make-memory-channel-pair)
+    (push (ui-wire:wire-accept (harness-endpoint harness) ours) (harness-connections harness))
+    (setf (harness-peer harness) theirs)))
+
+(defmethod conformance-break ((harness run-harness))
+  (ui-wire:channel-close (harness-peer harness)))
+
+(defmethod conformance-settle ((harness run-harness))
+  (let ((run (harness-run harness)))
+    (mapc #'ui-wire:wire-pump (harness-connections harness))
+    (when (ui-protocol:ui-run-live-p run) (stack-ui-headless:ui-step run))
+    (mapc #'ui-wire:wire-pump (harness-connections harness))))
+
+(defmethod conformance-do ((harness run-harness) op step)
+  (let ((run (harness-run harness)))
+    (cond ((string= op "message")
+           (ui-protocol:ui-send (ui-wire:wire-datum (member-value step "message")) run))
+          ((string= op "advance")
+           (stack-ui-headless:ui-advance run (member-value step "seconds")))
+          ((string= op "quit") (ui-protocol:ui-stop run))
+          (t (unknown-op op)))))
+
+(defmethod conformance-close ((harness run-harness))
+  (when (ui-protocol:ui-run-live-p (harness-run harness))
+    (ui-protocol:ui-stop (harness-run harness))))
+
+(defun unknown-op (op)
+  (error 'ui-wire:wire-error :reason :malformed
+                             :text (format nil "no operation ~S of a do step at this end" op)))
+
+;;; ---- The view end ----
+
+(defclass view-harness ()
+  ((view :accessor harness-view)
+   (peer :initform nil :accessor harness-peer))
+  (:documentation "The view end of this image under test: a WIRE-VIEW."))
+
+(defun principal-datum (tree)
+  (if (stringp tree)
+      tree
+      (list (ui-wire:wire-keyword (elt tree 0)) (elt tree 1))))
+
+(defun reports-datum (tree)
+  (map 'list (lambda (pair)
+               (cons (ui-wire:wire-keyword (elt pair 0)) (ui-wire:wire-keyword (elt pair 1))))
+       tree))
+
+(defmethod initialize-instance :after ((harness view-harness) &key setup)
+  (setf (harness-view harness)
+        (apply #'ui-wire:make-wire-view
+               (setup-options setup `(("id" :id ,#'ui-wire:wire-datum)
+                                      ("class" :class ,#'ui-wire:wire-keyword)
+                                      ("principal" :principal ,#'principal-datum)
+                                      ("token" :token ,#'identity)
+                                      ("versions" :versions ,#'ui-wire:wire-datum)
+                                      ("reports" :reports ,#'reports-datum))))))
+
+(defmethod conformance-connect ((harness view-harness))
+  (multiple-value-bind (ours theirs) (ui-wire:make-memory-channel-pair)
+    (ui-wire:wire-view-connect (harness-view harness) ours)
+    (setf (harness-peer harness) theirs)))
+
+(defmethod conformance-break ((harness view-harness))
+  (ui-wire:channel-close (harness-peer harness)))
+
+(defmethod conformance-settle ((harness view-harness))
+  (handler-bind ((ui-wire:wire-refused #'continue))
+    (ui-wire:wire-view-pump (harness-view harness))))
+
+(defun state-plist (data)
+  "The plist of the flat array DATA, a name and a wire value in turn."
+  (loop for (name value) on (coerce data 'list) by #'cddr
+        collect (ui-wire:wire-keyword name)
+        collect (ui-wire:wire-datum value)))
+
+(defmethod conformance-do ((harness view-harness) op step)
+  (let ((view (harness-view harness)))
+    (flet ((datum (name) (ui-wire:wire-datum (member-value step name))))
+      (cond ((string= op "fire")
+             (apply #'ui-wire:wire-view-fire view (datum "path")
+                    (ui-wire:wire-keyword (member-value step "event")) (datum "payload")))
+            ((string= op "resend") (ui-wire:wire-view-resend view (datum "id")))
+            ((string= op "note")
+             (ui-wire:wire-view-note view (datum "path")
+                                     (state-plist (member-value step "data"))))
+            ((string= op "fact") (ui-wire:wire-view-set-fact view (datum "name") (datum "value")))
+            ((string= op "close") (ui-wire:wire-view-close view))
+            (t (unknown-op op))))))
+
+(defun message-member (message name)
+  "The JSON of the member NAME of MESSAGE, a plist, as the wire writes it."
+  (member-value (json-protocol:decode (ui-wire:encode-message message)) name))
+
+(defun tree-json (nodes)
+  "A view's tree: an array of objects class, key, props (a name and a value in turn) and
+children."
+  (map 'vector
+       (lambda (node)
+         (destructuring-bind (class key props children) node
+           (list (cons "class" (ui-wire:wire-value class))
+                 (cons "key" (ui-wire:wire-value key))
+                 (cons "props" (coerce (loop for (name . value) in props
+                                             collect (ui-wire:wire-name name)
+                                             collect (ui-wire:wire-value value))
+                                       'vector))
+                 (cons "children" (tree-json children)))))
+       nodes))
+
+(defmethod conformance-state ((harness view-harness))
+  (let ((view (harness-view harness)))
+    (list (cons "link" (ui-wire:wire-name (ui-wire:wire-view-link view)))
+          (cons "commit" (ui-wire:wire-value (ui-wire:wire-view-commit view)))
+          (cons "run" (ui-wire:wire-value (ui-wire:wire-view-run-id view)))
+          (cons "view" (ui-wire:wire-value (ui-wire:wire-view-id view)))
+          (cons "outbox" (map 'vector (lambda (event) (getf event :id))
+                              (ui-wire:wire-view-outbox view)))
+          (cons "results" (message-member (list :type :results
+                                                :results (ui-wire:wire-view-results view))
+                                          "results"))
+          (cons "rules" (message-member (list :type :frame :kind :ops :commit 0 :ops '() :seen 0
+                                              :rules (ui-wire:wire-view-rules view))
+                                        "rules"))
+          (cons "tree" (tree-json (ui-wire:wire-view-tree view))))))

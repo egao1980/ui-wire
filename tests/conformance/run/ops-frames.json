@@ -1,0 +1,28 @@
+{
+  "name": "ops-frames",
+  "end": "run",
+  "about": "Each commit of the run is one ops frame for a connected view. from is the commit of the frame before it. A node created in a frame has its key there, and the offline table is sent again when it changed.",
+  "steps": [
+    {"send": {"type": "hello", "versions": [1], "principal": "Ada"}},
+    {"expect": {"type": "welcome", "view": 1, "commit": 1}},
+    {"expect": {"type": "frame", "kind": "tree", "commit": 1}},
+    {"do": "message", "message": [{"$kw": "bump"}]},
+    {"expect": {"type": "frame", "kind": "ops", "commit": 2, "from": 1, "seen": 0, "ops": [["set", 4, "string", "1"]], "keys": null, "rules": null}},
+    {"do": "message", "message": [{"$kw": "rename"}, "Bo"]},
+    {"expect": {"type": "frame", "kind": "ops", "commit": 3, "from": 2, "seen": 0, "ops": [["set", 2, "value", "Bo"], ["set", 3, "enabled", true]], "rules": null}},
+    {"do": "message", "message": [{"$kw": "ask"}]},
+    {"expect": {"type": "frame", "kind": "ops", "commit": 4, "from": 3, "seen": 0,
+                "ops": [
+                  ["create", 6, "ui-protocol:alert", ["text", "Sure?", "title", null, "kind", {"$kw": "info"}, "buttons", null, "on-close", [{"$kw": "answered"}], "enabled", true, "visible", true, "a11y", null]],
+                  ["insert", 1, 6, 4]],
+                "keys": [[6, "alert"]],
+                "rules": [
+                  {"handle": 2, "event": "change", "offline": "queue"},
+                  {"handle": 3, "event": "click", "offline": "block"},
+                  {"handle": 5, "event": "click", "offline": "queue"},
+                  {"handle": 6, "event": "close", "offline": "queue"}]}},
+    {"do": "message", "message": [{"$kw": "swap"}]},
+    {"expect": {"type": "frame", "kind": "ops", "commit": 5, "from": 4, "ops": [["set", 3, "on-click", {"$kw": "save-again"}]], "rules": null}},
+    {"expect-none": true}
+  ]
+}

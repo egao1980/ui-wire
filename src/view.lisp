@@ -1,0 +1,480 @@
+(in-package #:ui-wire)
+
+;;; The view end: the reference view, written once in Lisp. It uses the wire only.
+;;; The ten rules it follows are in the UW contract, The view end; a comment names
+;;; the rule where it is kept.
+
+(defstruct (event (:constructor make-event (id commit handle name payload prop path class)))
+  "An event the user made. PROP: the prop whose value it reports, or NIL. PATH and CLASS
+are its node's when it was made: a new run finds the node by them."
+  id commit handle name payload prop path class
+  (status :sent :type (member :sent :waiting :answered))
+  (queued nil))
+
+(defgeneric wire-view-id (view)
+  (:documentation "The id of VIEW: the one it asked for, then the one the run gave; or NIL."))
+
+(defgeneric wire-view-link (view)
+  (:documentation "The link of VIEW: :AWAY, :CONNECTING, :CONNECTED or :DETACHED."))
+
+(defgeneric wire-view-commit (view)
+  (:documentation "The commit of the last frame VIEW applied, or NIL."))
+
+(defgeneric wire-view-run-id (view)
+  (:documentation "The run id of the last WELCOME, or NIL."))
+
+(defgeneric wire-view-version (view)
+  (:documentation "The version (major minor) of the last WELCOME, or NIL."))
+
+(defgeneric wire-view-restoration (view)
+  (:documentation "The restoration record the run sent last, ((key-path . state) ...), or NIL."))
+
+(defgeneric wire-view-refusal (view)
+  (:documentation "The last REFUSED message as a plist, or NIL."))
+
+(defclass wire-view ()
+  ((id :initarg :id :accessor view-id :reader wire-view-id
+       :documentation "The view id: the one asked for, then the one the run gave.")
+   (class :initarg :class :reader view-class)
+   (root :initarg :root :reader view-root)
+   (principal :initarg :principal :reader view-principal)
+   (token :initarg :token :reader view-token)
+   (versions :initarg :versions :accessor view-versions)
+   (capabilities :initarg :capabilities :reader view-capabilities)
+   (reports :initarg :reports :reader view-reports)
+   (program :initarg :program :reader end-program)
+   (max-message-size :initarg :max-message-size :reader end-limit
+                     :documentation "The characters an inbound message may have, or NIL.")
+   (channel :initform nil :accessor view-channel)
+   (link :initform :away :accessor view-link :reader wire-view-link :reader end-state
+         :documentation ":AWAY, :CONNECTING, :CONNECTED or :DETACHED.")
+   (commit :initform nil :accessor view-commit :reader wire-view-commit
+           :documentation "The commit of the last frame applied, or NIL.")
+   (run-id :initform nil :accessor view-run-id :reader wire-view-run-id
+           :documentation "The run id of the last WELCOME, or NIL.")
+   (version :initform nil :accessor view-version :reader wire-view-version
+            :documentation "The version (major minor) of the last WELCOME, or NIL.")
+   (tree :initform (make-instance 'view-tree) :accessor view-tree)
+   (rules :initform '() :accessor view-rules)
+   (frames :initform '() :accessor view-frames :documentation "Newest first.")
+   (events :initform '() :accessor view-events
+           :documentation "The events without a result, newest first.")
+   (history :initform (make-hash-table) :reader view-history
+            :documentation "Every event by its id: one can be sent again after its result.")
+   (results :initform '() :accessor view-results :documentation "Newest first.")
+   (settled :initform 0 :accessor view-settled
+            :documentation "Every event up to this id has a result.")
+   (facts :initform '() :accessor view-facts :documentation "(name value), noted while away.")
+   (notes :initform '() :accessor view-notes :documentation "(key-path . state), noted while away.")
+   (restoration :initform '() :accessor view-restoration :reader wire-view-restoration
+                :documentation "The restoration record the run sent last.")
+   (refusal :initform nil :accessor view-refusal :reader wire-view-refusal
+            :documentation "The last REFUSED message, a plist, or NIL.")
+   (synced :initform nil :accessor view-synced
+           :documentation "True once a frame was applied on this channel: what waited is sent.")
+   (moved :initform nil :accessor view-moved
+          :documentation "True from the WELCOME of a new run to its first tree.")
+   (asked :initform nil :accessor view-asked :documentation "True while a RESYNC is not answered.")
+   (news :initform nil :accessor view-news :documentation "True when there is something to ack.")
+   (refused :initform nil :accessor view-refused
+            :documentation "True until the refusal is signalled."))
+  (:documentation "The view end of the wire, made by MAKE-WIRE-VIEW."))
+
+(defmethod print-object ((view wire-view) stream)
+  (print-unreadable-object (view stream :type t :identity t)
+    (format stream "~S ~(~A~)" (wire-view-id view) (wire-view-link view))))
+
+(defun make-wire-view (&key id (class :full) root principal token (versions '(1)) capabilities
+                         reports (admission-rules (wire-admission-rules))
+                         (max-message-size *max-message-size*))
+  "A view that speaks the wire, link :AWAY until WIRE-VIEW-CONNECT.
+
+ID, CLASS, ROOT, PRINCIPAL, TOKEN, VERSIONS (majors) and CAPABILITIES (a plist) go into
+its hello. REPORTS: an alist of an event and the prop whose value it reports, as
+((:change . :value)). ADMISSION-RULES: see WIRE-ADMISSION-RULES. MAX-MESSAGE-SIZE: the
+characters an inbound message may have, NIL for any number; a longer one is malformed and
+is not decoded."
+  (check-type max-message-size size-limit)
+  (make-instance 'wire-view :id id :class class :root root :principal principal :token token
+                            :versions versions :capabilities capabilities :reports reports
+                            :program (admission-program :view admission-rules)
+                            :max-message-size max-message-size))
+
+;;; ---- What the view shows ----
+
+(defun wire-view-tree (view)
+  "The view's own tree, ((class key props children) ...), as STACK-UI-HEADLESS:UI-SNAPSHOT."
+  (snapshot (tree-root (view-tree view))))
+
+(defun wire-view-rules (view)
+  "The offline table the run sent last, ((handle event rule) ...)."
+  (copy-tree (view-rules view)))
+
+(defun wire-view-frames (view &key clear)
+  "The frames applied, oldest first, (kind ops commit) each. CLEAR: and forget them."
+  (prog1 (reverse (view-frames view))
+    (when clear (setf (view-frames view) '()))))
+
+(defun wire-view-results (view &key clear)
+  "The results taken, oldest first, a plist each. CLEAR: and forget them."
+  (prog1 (reverse (view-results view))
+    (when clear (setf (view-results view) '()))))
+
+(defun events-of-status (view &rest statuses)
+  "The events of VIEW without a result in one of STATUSES, in the order of their ids."
+  (reverse (remove-if-not (lambda (event) (member (event-status event) statuses))
+                          (view-events view))))
+
+(defun event-message (event)
+  "EVENT as the plist that goes on the wire."
+  (append (list :id (event-id event))
+          (when (event-commit event) (list :commit (event-commit event)))
+          (list :handle (event-handle event) :event (event-name event))
+          (when (event-payload event) (list :payload (event-payload event)))
+          (when (event-queued event) (list :queued t))))
+
+(defun wire-view-outbox (view)
+  "The events that wait for the link, in order, a plist each."
+  (mapcar #'event-message (events-of-status view :waiting)))
+
+;;; ---- Sending ----
+
+(defun send-text (view text)
+  "True when TEXT went out. A send that fails ends the channel."
+  (let ((channel (view-channel view)))
+    (and channel
+         (handler-case (progn (channel-send channel text) t)
+           (error () (hang-up channel))))))
+
+(defmethod say ((view wire-view) message)
+  (send-text view (encode-message message)))
+
+(defun go-away (view)
+  "The channel is gone (rule 5). The tree stays. A detached view stays detached."
+  (let ((channel (shiftf (view-channel view) nil)))
+    (when channel (hang-up channel)))
+  (unless (eq (wire-view-link view) :detached)
+    (setf (view-link view) :away))
+  (setf (view-synced view) nil
+        (view-asked view) nil))
+
+(defun live-p (view)
+  "True when what the user does can be sent now. A channel found closed: the view is away."
+  (let ((channel (view-channel view)))
+    (when (and channel (not (channel-open-p channel))) (go-away view))
+    (and (eq (wire-view-link view) :connected) (view-synced view))))
+
+(defun say-now (view text)
+  "Send TEXT when VIEW is live. False, and away, when it could not be sent."
+  (and (live-p view)
+       (or (send-text view text)
+           (progn (go-away view) nil))))
+
+(defun check-attached (view)
+  (when (eq (wire-view-link view) :detached)
+    (error 'wire-error :reason :detached :text "the view is given up on")))
+
+(defun say-hello (view)
+  (setf (view-link view) :connecting)
+  (unless (say view (list :type :hello
+                          :versions (view-versions view)
+                          :view (wire-view-id view)
+                          :class (view-class view)
+                          :root (view-root view)
+                          :principal (view-principal view)
+                          :commit (wire-view-commit view)
+                          :run (wire-view-run-id view)
+                          :token (view-token view)
+                          :capabilities (view-capabilities view)))
+    (go-away view)))
+
+(defun wire-view-connect (view channel)
+  "Say hello on CHANNEL, with the id, the commit and the run id VIEW has; link :CONNECTING.
+A channel it still had is closed. A detached view signals WIRE-ERROR, reason :DETACHED."
+  (check-attached view)
+  (go-away view)
+  (setf (view-channel view) channel)
+  (say-hello view)
+  view)
+
+;;; ---- The user ----
+
+(defun offline-rule (view handle event)
+  "What the table says of EVENT on HANDLE while the view is away; no row: :QUEUE."
+  (or (third (find-if (lambda (row) (and (eql (first row) handle) (eq (second row) event)))
+                      (view-rules view)))
+      :queue))
+
+(defun keep-event (view node event status)
+  "EVENT has its id: VIEW shows the value it reports."
+  (setf (event-status event) status
+        (gethash (event-id event) (view-history view)) event)
+  (push event (view-events view))
+  (when (event-prop event)
+    (set-prop node (event-prop event) (first (event-payload event))))
+  (list :id (event-id event) :status (if (eq status :waiting) :queued status)))
+
+(defun wire-view-fire (view key-path event &rest payload)
+  "The user makes EVENT with PAYLOAD on the node at KEY-PATH (rule 3). Connected: it is
+sent, (:id N :status :sent). Away, the offline table decides: (:id N :status :queued),
+(:status :dropped) or (:status :blocked). No such node: WIRE-ERROR, reason :MISSING; a
+detached view: reason :DETACHED."
+  (check-attached view)
+  (let* ((node (or (node-at (view-tree view) key-path)
+                   (error 'wire-error :reason :missing
+                                      :text (format nil "no node at ~S" key-path))))
+         (new (make-event (1+ (hash-table-count (view-history view))) (wire-view-commit view)
+                          (node-handle node) event payload
+                          (and payload (cdr (assoc event (view-reports view))))
+                          key-path (node-class node))))
+    (if (say-now view (encode-message (list :type :events :events (list (event-message new)))))
+        (keep-event view node new :sent)
+        (ecase (offline-rule view (node-handle node) event)
+          (:queue (keep-event view node new :waiting))
+          (:drop (list :status :dropped))
+          (:block (list :status :blocked))))))
+
+(defun wire-view-resend (view id)
+  "Send the event ID again, as it was sent: (:id ID :status :sent). While the view is away
+it goes out on return: (:id ID :status :queued). An id it never gave: WIRE-ERROR."
+  (check-attached view)
+  (let ((event (or (gethash id (view-history view))
+                   (error 'wire-error :reason :missing :text (format nil "no event ~S" id)))))
+    (list :id id
+          :status (if (and (not (eq (event-status event) :waiting))
+                           (say-now view (encode-message
+                                          (list :type :events
+                                                :events (list (event-message event))))))
+                      :sent
+                      :queued))))
+
+(defun put-last-value (entry entries)
+  "ENTRIES with ENTRY in the place of the one of the same first element, or at the end."
+  (let ((old (assoc (first entry) entries :test #'equal)))
+    (if old (substitute entry old entries :test #'eq) (append entries (list entry)))))
+
+(defun wire-view-note (view key-path state)
+  "Note STATE, a plist of restoration state, for the node at KEY-PATH. Sent at once, or on
+return: then the last state of each key path."
+  (check-attached view)
+  (let ((entry (cons key-path state)))
+    (unless (say-now view (encode-message (list :type :restoration :entries (list entry))))
+      (setf (view-notes view) (put-last-value entry (view-notes view)))))
+  view)
+
+(defun wire-view-set-fact (view name value)
+  "Report the view fact NAME; NIL retracts it. Sent at once, or on return: then the last
+value of each name."
+  (check-attached view)
+  (let ((fact (list name value)))
+    (unless (say-now view (encode-message (list :type :facts :facts (list fact))))
+      (setf (view-facts view) (put-last-value fact (view-facts view)))))
+  view)
+
+(defun wire-view-close (view)
+  "Close VIEW on purpose: bye when it has a channel; link :DETACHED."
+  (unless (eq (wire-view-link view) :detached)
+    (say view (list :type :bye))
+    (setf (view-link view) :detached))
+  (go-away view)
+  view)
+
+;;; ---- Results ----
+
+(defun take-result (view result)
+  "Take RESULT once (rule 4: what waited behind the event is dropped or shown)."
+  (let ((event (find (getf result :id) (view-events view) :key #'event-id)))
+    (when event
+      (setf (event-status event) :answered
+            (view-events view) (remove event (view-events view))
+            (view-news view) t)
+      (push result (view-results view))
+      (loop for next = (gethash (1+ (view-settled view)) (view-history view))
+            while (and next (eq (event-status next) :answered))
+            do (incf (view-settled view)))
+      (let ((node (gethash (event-handle event) (tree-nodes (view-tree view))))
+            (prop (event-prop event)))
+        (when (and node prop)
+          (cond ((not (eq (getf result :status) :refused)) (release-older node prop (event-id event)))
+                ;; Newer input of the same prop is still on its way.
+                ((unanswered-p view (event-handle event) prop 0))
+                (t (release node prop t))))))))
+
+(defun unanswered-p (view handle prop seen)
+  "True when an event above SEEN that reported PROP of HANDLE has no result."
+  (find-if (lambda (event)
+             (and (eql (event-handle event) handle) (eq (event-prop event) prop)
+                  (> (event-id event) seen)))
+           (view-events view)))
+
+(defun take-gone (view event)
+  "The local result of an event of a run that is gone (rule 7)."
+  (take-result view (list :id (event-id event) :status :refused :reason :gone)))
+
+;;; ---- Frames ----
+
+(defun address-again (view)
+  "The tree of a new run is here (rule 7): an event that was sent is gone with the old run;
+one that waits goes to the node of the same class at its key path."
+  (mapc (lambda (event) (take-gone view event)) (events-of-status view :sent))
+  (dolist (event (events-of-status view :waiting))
+    (let ((node (node-at (view-tree view) (event-path event))))
+      (if (and node (eq (node-class node) (event-class event)))
+          (setf (event-handle event) (node-handle node)
+                (event-commit event) nil)
+          (take-gone view event))))
+  (setf (view-moved view) nil))
+
+(defun show-input (view seen)
+  "Over a fresh tree, show the input the run had not judged when it made the frame."
+  (dolist (event (events-of-status view :sent :waiting))
+    (let* ((prop (event-prop event))
+           (node (gethash (event-handle event) (tree-nodes (view-tree view))))
+           (shown (and node prop (assoc prop (node-props node)))))
+      (when (and shown (> (event-id event) seen))
+        (unless (assoc prop (node-held node)) (hold node prop (cdr shown) seen))
+        (set-prop node prop (first (event-payload event)))))))
+
+(defgeneric take-frame (view kind frame)
+  (:documentation "Apply FRAME of KIND to the tree of VIEW.")
+  (:method (view (kind (eql :tree)) frame)
+    (setf (view-tree view)
+          (apply-ops (make-instance 'view-tree) (getf frame :ops) (getf frame :keys)))
+    (when (view-moved view) (address-again view))
+    (show-input view (getf frame :seen)))
+  (:method (view (kind (eql :ops)) frame)
+    (apply-ops (view-tree view) (getf frame :ops) (getf frame :keys)
+               (lambda (handle prop)
+                 (and (unanswered-p view handle prop (getf frame :seen)) (getf frame :seen)))))
+  ;; The ops of the last frame empty the tree, whatever the view missed before.
+  (:method (view (kind (eql :end)) frame)
+    (declare (ignore frame))
+    (setf (view-tree view) (make-instance 'view-tree)
+          (view-link view) :detached)))
+
+(defun replay (view)
+  "The first frame on this channel is applied: send what waited (rule 6)."
+  (setf (view-synced view) t)
+  (let ((facts (shiftf (view-facts view) '()))
+        (notes (shiftf (view-notes view) '()))
+        (events (events-of-status view :sent)))
+    (when facts (say view (list :type :facts :facts facts)))
+    (when notes (say view (list :type :restoration :entries notes)))
+    (dolist (event (events-of-status view :waiting))
+      (setf (event-status event) :sent
+            (event-queued event) t
+            events (append events (list event))))
+    (when events
+      (say view (list :type :events :events (mapcar #'event-message events))))))
+
+(defun ask-again (view commit)
+  "Ask for the frame from COMMIT, or for the tree, once until a frame applies."
+  (unless (shiftf (view-asked view) t)
+    (say view (list :type :resync :commit commit))))
+
+(defun apply-frame (view frame)
+  "FRAME fits: the view has its commit from now on."
+  (destructuring-bind (&key kind ops commit (rules nil rules-p) &allow-other-keys) frame
+    (take-frame view kind frame)
+    (push (list kind ops commit) (view-frames view))
+    (when (or rules-p (not (eq kind :ops))) (setf (view-rules view) rules))
+    (setf (view-commit view) commit
+          (view-asked view) nil
+          (view-news view) t)
+    (unless (or (view-synced view) (eq kind :end)) (replay view))))
+
+(defun fits-p (view frame)
+  "Rule 1. A tree and the last frame always fit; ops do after the view's own commit."
+  (or (not (eq (getf frame :kind) :ops))
+      (and (wire-view-commit view) (eql (getf frame :from) (wire-view-commit view)))))
+
+(defmethod handle-message ((view wire-view) (type (eql :frame)) message)
+  (let ((commit (wire-view-commit view)))
+    (cond ((fits-p view message)
+           ;; Ops on a node that is not there: the tree is not the run's any more.
+           (handler-case (apply-frame view message)
+             (wire-decode-error ()
+               (say view (notice :malformed message))
+               (ask-again view nil))))
+          ((and commit (<= (getf message :commit) commit)) nil)
+          (t (ask-again view commit)))))
+
+;;; ---- The other messages ----
+
+(defmethod handle-message ((view wire-view) (type (eql :welcome)) message)
+  (destructuring-bind (&key run ((:view id)) version &allow-other-keys) message
+    (when (and (wire-view-run-id view) (string/= run (wire-view-run-id view)))
+      (setf (view-moved view) t
+            (view-commit view) nil))
+    (setf (view-id view) id
+          (view-run-id view) run
+          (view-version view) version
+          (view-link view) :connected)))
+
+(defmethod handle-message ((view wire-view) (type (eql :refused)) message)
+  (setf (view-link view) :detached
+        (view-refusal view) message
+        (view-refused view) t))
+
+(defmethod handle-message ((view wire-view) (type (eql :results)) message)
+  (dolist (result (getf message :results)) (take-result view result)))
+
+(defmethod handle-message ((view wire-view) (type (eql :link)) message)
+  (declare (ignore message))
+  (setf (view-link view) :detached))
+
+(defmethod handle-message ((view wire-view) (type (eql :restoration)) message)
+  (setf (view-restoration view) (getf message :entries)))
+
+(defmethod handle-message ((view wire-view) (type (eql :ping)) message)
+  (say view (pong message)))
+
+(defmethod handle-message ((view wire-view) (type (eql :pong)) message)
+  (declare (ignore message)))
+
+(defmethod handle-message ((view wire-view) (type (eql :error)) message)
+  (declare (ignore message)))
+
+(defmethod turn-away ((view wire-view) reason message)
+  (say view (notice reason message))
+  (go-away view))
+
+;;; ---- Pumping ----
+
+(defun signal-refusal (view)
+  "Rule 8. VIEW is detached already, so a caller that lets the error go has it whole."
+  (let ((refusal (wire-view-refusal view)))
+    (restart-case (error 'wire-refused :reason (getf refusal :reason) :text (getf refusal :text)
+                                       :versions (getf refusal :versions))
+      (continue ()
+        :report "Leave the view detached.")
+      (use-value (majors)
+        :report "Say hello again with other versions."
+        :interactive (lambda ()
+                       (format *query-io* "~&A list of majors: ")
+                       (list (read *query-io*)))
+        (setf (view-versions view) majors
+              (view-link view) :away)
+        (if (and (view-channel view) (channel-open-p (view-channel view)))
+            (say-hello view)
+            (go-away view))))))
+
+(defun acknowledge (view)
+  "Rule 9: one ack for what was handled together."
+  (when (and (shiftf (view-news view) nil) (eq (wire-view-link view) :connected))
+    (unless (say view (list :type :ack :commit (wire-view-commit view)
+                                       :results (view-settled view)))
+      (go-away view))))
+
+(defun wire-view-pump (view)
+  "Handle every message that is there; returns how many. A frame applied or a result taken
+is acknowledged once, at the end. A refusal signals WIRE-REFUSED, with the restarts
+CONTINUE and USE-VALUE (other majors: hello again)."
+  (let ((count (loop while (view-channel view)
+                     for text = (hear (view-channel view))
+                     while text
+                     do (if (eq text :eof) (go-away view) (handle-text view text))
+                     count (stringp text))))
+    (acknowledge view)
+    (when (shiftf (view-refused view) nil) (signal-refusal view))
+    count))

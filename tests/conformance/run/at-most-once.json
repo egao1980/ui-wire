@@ -1,0 +1,25 @@
+{
+  "name": "at-most-once",
+  "end": "run",
+  "about": "An event id the run has seen is not applied again: the retry gets the first result and causes no commit.",
+  "steps": [
+    {"send": {"type": "hello", "versions": [1], "principal": "Ada"}},
+    {"expect": {"type": "welcome", "view": 1, "commit": 1}},
+    {"expect": {"type": "frame", "kind": "tree", "commit": 1}},
+    {"send": {"type": "events", "events": [{"id": 1, "commit": 1, "handle": 2, "event": "change", "payload": ["Ada"]}]}},
+    {"expect": {"type": "results", "results": [{"id": 1, "status": "applied"}]}},
+    {"expect": {"type": "frame", "kind": "ops", "commit": 2, "from": 1, "seen": 1, "ops": [["set", 3, "enabled", true]]}},
+    {"send": {"type": "events", "events": [{"id": 2, "commit": 2, "handle": 3, "event": "click"}]}},
+    {"expect": {"type": "results", "results": [{"id": 2, "status": "applied"}]}},
+    {"expect": {"type": "frame", "kind": "ops", "commit": 3, "from": 2, "seen": 2, "ops": [["set", 4, "string", "1"]]}},
+    {"send": {"type": "events", "events": [{"id": 2, "commit": 2, "handle": 3, "event": "click"}]}},
+    {"expect": {"type": "results", "results": [{"id": 2, "status": "applied"}]}},
+    {"expect-none": true},
+    {"send": {"type": "events", "events": [
+      {"id": 3, "commit": 3, "handle": 3, "event": "click"},
+      {"id": 3, "commit": 3, "handle": 3, "event": "click"}]}},
+    {"expect": {"type": "results", "results": [{"id": 3, "status": "applied"}, {"id": 3, "status": "applied"}]}},
+    {"expect": {"type": "frame", "kind": "ops", "commit": 4, "from": 3, "seen": 3, "ops": [["set", 4, "string", "2"]]}},
+    {"expect-none": true}
+  ]
+}

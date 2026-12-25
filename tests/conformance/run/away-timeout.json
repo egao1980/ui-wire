@@ -1,0 +1,23 @@
+{
+  "name": "away-timeout",
+  "end": "run",
+  "about": "A run with an away timeout gives up a view that stays away for that long. The view's id is then not used again: its hello is refused denied. A view that comes back in time is welcome.",
+  "setup": {"away-timeout": 30},
+  "steps": [
+    {"send": {"type": "hello", "versions": [1], "principal": "Ada"}},
+    {"expect": {"type": "welcome", "run": {"$bind": "run"}, "view": {"$bind": "view"}, "commit": 1}},
+    {"expect": {"type": "frame", "kind": "tree", "commit": 1}},
+    {"do": "break"},
+    {"do": "advance", "seconds": 20},
+    {"do": "connect"},
+    {"send": {"type": "hello", "versions": [1], "principal": "Ada", "view": {"$ref": "view"}, "run": {"$ref": "run"}, "commit": 1}},
+    {"expect": {"type": "welcome", "view": {"$ref": "view"}, "commit": 1}},
+    {"expect": {"type": "frame", "kind": "ops", "commit": 1, "from": 1, "ops": []}},
+    {"do": "break"},
+    {"do": "advance", "seconds": 31},
+    {"do": "connect"},
+    {"send": {"type": "hello", "versions": [1], "principal": "Ada", "view": {"$ref": "view"}, "run": {"$ref": "run"}, "commit": 1}},
+    {"expect": {"type": "refused", "reason": "denied"}},
+    {"expect-closed": true}
+  ]
+}

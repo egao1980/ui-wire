@@ -1,0 +1,25 @@
+{
+  "name": "reports",
+  "end": "view",
+  "about": "A connected view sends a restoration entry and a fact at once, one message each. The record the run sends is kept, not answered. Closing the view on purpose sends bye and closes the channel.",
+  "steps": [
+    {"expect": {"type": "hello", "versions": [1]}},
+    {"send": {"type": "welcome", "version": [1, 0], "run": "run-1", "view": 1, "class": "full", "commit": 1}},
+    {"send": {"type": "frame", "kind": "tree", "commit": 1, "seen": 0,
+              "ops": [["create", 2, "ui-protocol:text-input", ["value", ""]], ["insert", 0, 2, 0]],
+              "keys": [[2, "name"]]}},
+    {"send": {"type": "restoration", "entries": [[["name"], ["caret", 3]]]}},
+    {"expect": {"type": "ack", "commit": 1}},
+    {"expect-none": true},
+    {"do": "note", "path": ["name"], "data":["caret", 4, "selection", [1, 2]]},
+    {"expect": {"type": "restoration", "entries": [[["name"], ["caret", 4, "selection", [1, 2]]]], "replace": null}},
+    {"do": "fact", "name": {"$kw": "width"}, "value": 800},
+    {"expect": {"type": "facts", "facts": [[{"$kw": "width"}, 800]]}},
+    {"do": "fact", "name": {"$kw": "width"}, "value": null},
+    {"expect": {"type": "facts", "facts": [[{"$kw": "width"}, null]]}},
+    {"do": "close"},
+    {"expect": {"type": "bye"}},
+    {"expect-closed": true},
+    {"state": {"link": "detached"}}
+  ]
+}

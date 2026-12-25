@@ -1,0 +1,17 @@
+{
+  "name": "take-over",
+  "end": "run",
+  "about": "A hello for a view that is still connected on another channel (a reload, a channel the run has not yet seen drop) takes the view over: the view is away and back, the new channel gets welcome and the frame, and the old channel is closed.",
+  "steps": [
+    {"send": {"type": "hello", "versions": [1], "principal": "Ada"}},
+    {"expect": {"type": "welcome", "run": {"$bind": "run"}, "view": {"$bind": "view"}, "commit": 1}},
+    {"expect": {"type": "frame", "kind": "tree", "commit": 1}},
+    {"do": "connect"},
+    {"send": {"type": "hello", "versions": [1], "principal": "Ada", "view": {"$ref": "view"}, "run": {"$ref": "run"}, "commit": 1}},
+    {"expect": {"type": "welcome", "view": {"$ref": "view"}, "commit": 1}},
+    {"expect": {"type": "frame", "kind": "ops", "commit": 1, "from": 1, "ops": []}},
+    {"do": "message", "message": [{"$kw": "bump"}]},
+    {"expect": {"type": "frame", "kind": "ops", "commit": 2, "from": 1, "ops": [["set", 4, "string", "1"]]}},
+    {"expect-none": true}
+  ]
+}

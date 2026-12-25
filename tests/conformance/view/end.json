@@ -1,0 +1,21 @@
+{
+  "name": "end",
+  "end": "view",
+  "about": "A frame of kind end is applied (it empties the tree) and leaves the view detached: the run is over. The view sends nothing after it.",
+  "steps": [
+    {"expect": {"type": "hello", "versions": [1]}},
+    {"send": {"type": "welcome", "version": [1, 0], "run": "run-1", "view": 1, "class": "full", "commit": 1}},
+    {"send": {"type": "frame", "kind": "tree", "commit": 1, "seen": 0,
+              "ops": [
+                ["create", 1, "ui-protocol:window", ["title", "T"]],
+                ["create", 4, "ui-protocol:text", ["string", "0"]],
+                ["insert", 1, 4, 0],
+                ["insert", 0, 1, 0]],
+              "keys": [[1, "w"], [4, "count"]]}},
+    {"expect": {"type": "ack", "commit": 1}},
+    {"send": {"type": "frame", "kind": "end", "commit": 1, "from": 1, "seen": 0, "ops": [["remove", 0, 1], ["destroy", 1]]}},
+    {"send": {"type": "link", "link": "detached", "reason": "ended"}},
+    {"expect-none": true},
+    {"state": {"link": "detached", "commit": 1, "missing": [["w"], ["w", "count"]]}}
+  ]
+}

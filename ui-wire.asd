@@ -1,9 +1,100 @@
 (defsystem "ui-wire"
-  :version "0.0.1"
+  :version "0.1.0"
   :description "The versioned wire between a ui-protocol run and a view that is not Lisp or not in the same image: messages, their JSON encoding, at-most-once events with acknowledgements, resync, and a conformance suite for both ends (slice UW)"
   :author "Nikolai Matiushev"
   :license "MIT"
-  :depends-on ((:version "ui-protocol" "0.7.0"))
+  :depends-on ((:version "ui-protocol" "0.7.0")
+               (:version "json-protocol" "0.17.0")
+               (:version "logic-protocol" "0.8.1")
+               (:version "logic-backend-datalog" "0.8.1")
+               "bordeaux-threads")
   :pathname "src"
   :serial t
-  :components ((:file "package")))
+  :components ((:file "package")
+               (:file "conditions")
+               (:file "channel")
+               (:file "names")
+               (:file "values")
+               (:file "fields")
+               (:file "messages")
+               (:file "admission")
+               (:file "memory-channel")
+               (:file "stream-channel")
+               (:file "endpoint")
+               (:file "view-tree")
+               (:file "view"))
+  :in-order-to ((test-op (test-op "ui-wire/tests"))))
+
+(defsystem "ui-wire/conformance"
+  :description "The conformance suite of ui-wire: the conformance program on a headless run, the script runner for both ends, the scripts and protocol.json as static files"
+  :author "Nikolai Matiushev"
+  :license "MIT"
+  :depends-on ("ui-wire"
+               (:version "ui-protocol" "0.7.0")
+               "ui-protocol/headless"
+               (:version "json-protocol" "0.17.0"))
+  :serial t
+  ;; A skeleton: the solver adds files to the module "conformance".
+  :components ((:module "conformance"
+                :serial t
+                :components ((:file "package")
+                             (:file "harness")
+                             (:file "program")
+                             (:file "reference")
+                             (:file "runner")))
+               (:module "data"
+                :pathname "tests/conformance"
+                :components
+                        ((:static-file "protocol.json")
+                         (:module "run"
+                          :components
+                                  ((:static-file "ack-watermark.json") (:static-file "at-most-once.json")
+                                   (:static-file "attach-tree.json") (:static-file "away-timeout.json")
+                                   (:static-file "break-return.json") (:static-file "bye.json")
+                                   (:static-file "denied-attach.json") (:static-file "denied.json")
+                                   (:static-file "empty-frame.json") (:static-file "end-frame.json")
+                                   (:static-file "events-results.json") (:static-file "facts.json")
+                                   (:static-file "malformed.json") (:static-file "not-attached.json")
+                                   (:static-file "ops-frames.json") (:static-file "other-run.json")
+                                   (:static-file "queued-stale.json") (:static-file "restoration.json")
+                                   (:static-file "resync.json") (:static-file "return-principal.json")
+                                   (:static-file "second-hello.json") (:static-file "take-over.json")
+                                   (:static-file "token.json") (:static-file "unknown-message.json")
+                                   (:static-file "version-refused.json")))
+                         (:module "view"
+                          :components
+                                  ((:static-file "away-outbox.json") (:static-file "connecting-drop.json")
+                                   (:static-file "end.json") (:static-file "fire-ack.json")
+                                   (:static-file "gap-resync.json") (:static-file "held-set.json")
+                                   (:static-file "hello.json") (:static-file "link-detached.json")
+                                   (:static-file "new-run.json") (:static-file "no-echo.json")
+                                   (:static-file "refused-version.json") (:static-file "reports.json")
+                                   (:static-file "return-replay.json") (:static-file "tree-then-ops.json")
+                                   (:static-file "unknown-message.json")))))))
+
+(defsystem "ui-wire/tests"
+  :depends-on ("ui-wire" "ui-wire/conformance"
+               (:version "ui-protocol" "0.7.0") "ui-protocol/headless" "ui-protocol/gallery"
+               (:version "json-protocol" "0.17.0")
+               (:version "logic-protocol" "0.8.1")
+               "bordeaux-threads"
+               (:version "rove" "0.15.1") (:version "rove-fixtures" "0.1.2"))
+  :pathname "tests"
+  :serial t
+  ;; The contract: this list is final.
+  :components ((:file "package")
+               (:file "value-test")
+               (:file "message-test")
+               (:file "admission-test")
+               (:file "channel-test")
+               (:file "endpoint-test")
+               (:file "view-test")
+               (:file "session-test")
+               (:file "conformance-test")
+               (:file "condition-test")
+               (:file "review-test"))
+  :perform (test-op (o c)
+                    ;; RUN-SUITE, not RUN: ROVE:RUN calls LOAD-SYSTEM, a recursive OPERATE
+                    ;; inside this perform. TEST-OP already loaded the system.
+                    (unless (symbol-call :rove :run-suite :ui-wire/tests)
+                      (error "tests failed for ~A" (component-name c)))))

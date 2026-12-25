@@ -1,0 +1,21 @@
+{
+  "name": "unknown-message",
+  "end": "run",
+  "about": "A type the run does not know, the reserved ones included, and a type that travels the other way, are answered with error unknown-message naming the type; the connection goes on. Keys the run does not know are ignored.",
+  "steps": [
+    {"send": {"type": "hello", "versions": [1], "principal": "Ada", "future-key": {"x": 1}}},
+    {"expect": {"type": "welcome", "view": 1, "commit": 1}},
+    {"expect": {"type": "frame", "kind": "tree", "commit": 1}},
+    {"send": {"type": "call", "id": 1, "service": "clipboard"}},
+    {"expect": {"type": "error", "reason": "unknown-message", "of": "call"}},
+    {"send": {"type": "flurb"}},
+    {"expect": {"type": "error", "reason": "unknown-message", "of": "flurb"}},
+    {"send": {"type": "link", "link": "detached"}},
+    {"expect": {"type": "error", "reason": "unknown-message", "of": "link"}},
+    {"send": {"type": "ping", "n": 7, "future-key": true}},
+    {"expect": {"type": "pong", "n": 7}},
+    {"send": {"type": "error", "reason": "unknown-message", "of": "pong"}},
+    {"send": {"type": "pong", "n": 1}},
+    {"expect-none": true}
+  ]
+}

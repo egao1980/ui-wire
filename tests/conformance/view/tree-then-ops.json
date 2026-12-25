@@ -1,0 +1,60 @@
+{
+  "name": "tree-then-ops",
+  "end": "view",
+  "about": "A tree frame replaces the view's tree and its offline table; an ops frame whose from is the view's commit is applied. After each frame the view's commit is the frame's, and the view sends one ack with it. A second tree frame replaces the first tree whole.",
+  "steps": [
+    {"expect": {"type": "hello", "versions": [1]}},
+    {"send": {"type": "welcome", "version": [1, 0], "run": "run-1", "view": 1, "class": "full", "commit": 1}},
+    {"send": {"type": "frame", "kind": "tree", "commit": 1, "seen": 0,
+              "ops": [
+                ["create", 1, "ui-protocol:window", ["title", "T", "on-resize", [{"$kw": "resized"}]]],
+                ["create", 2, "ui-protocol:text-input", ["value", "", "on-change", [{"$kw": "name"}], "enabled", true]],
+                ["insert", 1, 2, 0],
+                ["create", 3, "ui-protocol:button", ["label", "Save", "on-click", {"$kw": "save"}, "enabled", true]],
+                ["insert", 1, 3, 1],
+                ["create", 4, "ui-protocol:text", ["string", "0"]],
+                ["insert", 1, 4, 2],
+                ["insert", 0, 1, 0]],
+              "keys": [[1, "w"], [2, "name"], [3, "save"], [4, "count"]],
+              "rules": [
+                {"handle": 1, "event": "resize", "offline": "drop"},
+                {"handle": 2, "event": "change", "offline": "queue"},
+                {"handle": 3, "event": "click", "offline": "block"}]}},
+    {"expect": {"type": "ack", "commit": 1, "results": 0}},
+    {"state": {"link": "connected", "commit": 1, "view": 1, "run": "run-1",
+               "values": [[["w"], "title", "T"], [["w", "name"], "value", ""], [["w", "save"], "label", "Save"], [["w", "count"], "string", "0"]],
+               "rules": [
+                 {"handle": 1, "event": "resize", "offline": "drop"},
+                 {"handle": 2, "event": "change", "offline": "queue"},
+                 {"handle": 3, "event": "click", "offline": "block"}]}},
+    {"send": {"type": "frame", "kind": "ops", "commit": 2, "from": 1, "seen": 0,
+              "ops": [
+                ["set", 4, "string", "1"],
+                ["create", 5, "ui-protocol:button", ["label", "Ask", "on-click", {"$kw": "ask"}]],
+                ["insert", 1, 5, 0]],
+              "keys": [[5, "ask"]]}},
+    {"expect": {"type": "ack", "commit": 2}},
+    {"state": {"commit": 2,
+               "values": [[["w", "count"], "string", "1"], [["w", "ask"], "label", "Ask"]],
+               "rules": [
+                 {"handle": 1, "event": "resize", "offline": "drop"},
+                 {"handle": 2, "event": "change", "offline": "queue"},
+                 {"handle": 3, "event": "click", "offline": "block"}]}},
+    {"send": {"type": "frame", "kind": "ops", "commit": 3, "from": 2, "seen": 0,
+              "ops": [["remove", 1, 3], ["destroy", 3], ["set", 2, "enabled", null]],
+              "rules": [{"handle": 2, "event": "change", "offline": "queue"}]}},
+    {"expect": {"type": "ack", "commit": 3}},
+    {"state": {"commit": 3, "missing": [["w", "save"]], "values": [[["w", "name"], "enabled", null]],
+               "rules": [{"handle": 2, "event": "change", "offline": "queue"}]}},
+    {"send": {"type": "frame", "kind": "ops", "commit": 4, "from": 3, "seen": 0, "ops": []}},
+    {"expect": {"type": "ack", "commit": 4}},
+    {"send": {"type": "frame", "kind": "tree", "commit": 9, "seen": 0,
+              "ops": [
+                ["create", 7, "ui-protocol:text", ["string", "alone"]],
+                ["insert", 0, 7, 0]],
+              "keys": [[7, "only"]]}},
+    {"expect": {"type": "ack", "commit": 9}},
+    {"state": {"commit": 9, "missing": [["w"]], "values": [[["only"], "string", "alone"]], "rules": []}},
+    {"expect-none": true}
+  ]
+}

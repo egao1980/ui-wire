@@ -1,0 +1,14 @@
+{
+  "name": "denied",
+  "end": "run",
+  "about": "A run whose views may only read (view access read) attaches the view and refuses each of its events with reason denied and the run's text.",
+  "setup": {"view-access": "read"},
+  "steps": [
+    {"send": {"type": "hello", "versions": [1], "principal": "Ada"}},
+    {"expect": {"type": "welcome", "view": 1, "commit": 1}},
+    {"expect": {"type": "frame", "kind": "tree", "commit": 1}},
+    {"send": {"type": "events", "events": [{"id": 1, "commit": 1, "handle": 2, "event": "change", "payload": ["Ada"]}]}},
+    {"expect": {"type": "results", "results": [{"id": 1, "status": "refused", "reason": "denied", "text": {"$bind": "text"}}]}},
+    {"expect-none": true}
+  ]
+}

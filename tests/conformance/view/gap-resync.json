@@ -1,0 +1,33 @@
+{
+  "name": "gap-resync",
+  "end": "view",
+  "about": "An ops frame whose from is not the view's commit is not applied. When it is ahead (a frame was lost) the view asks once with resync, naming its commit, and drops further frames until one fits. A frame that is not ahead of the view (a duplicate) is dropped without a word.",
+  "steps": [
+    {"expect": {"type": "hello", "versions": [1]}},
+    {"send": {"type": "welcome", "version": [1, 0], "run": "run-1", "view": 1, "class": "full", "commit": 1}},
+    {"send": {"type": "frame", "kind": "tree", "commit": 1, "seen": 0,
+              "ops": [["create", 4, "ui-protocol:text", ["string", "0"]], ["insert", 0, 4, 0]],
+              "keys": [[4, "count"]]}},
+    {"expect": {"type": "ack", "commit": 1}},
+    {"send": {"type": "frame", "kind": "ops", "commit": 3, "from": 2, "seen": 0, "ops": [["set", 4, "string", "2"]]}},
+    {"expect": {"type": "resync", "commit": 1}},
+    {"expect-none": true},
+    {"state": {"commit": 1, "values": [[["count"], "string", "0"]]}},
+    {"send": {"type": "frame", "kind": "ops", "commit": 4, "from": 3, "seen": 0, "ops": [["set", 4, "string", "3"]]}},
+    {"expect-none": true},
+    {"send": {"type": "frame", "kind": "ops", "commit": 4, "from": 1, "seen": 0, "ops": [["set", 4, "string", "1"], ["set", 4, "string", "2"], ["set", 4, "string", "3"]]}},
+    {"expect": {"type": "ack", "commit": 4}},
+    {"state": {"commit": 4, "values": [[["count"], "string", "3"]]}},
+    {"send": {"type": "frame", "kind": "ops", "commit": 3, "from": 2, "seen": 0, "ops": [["set", 4, "string", "2"]]}},
+    {"expect-none": true},
+    {"state": {"commit": 4, "values": [[["count"], "string", "3"]]}},
+    {"send": {"type": "frame", "kind": "ops", "commit": 6, "from": 5, "seen": 0, "ops": [["set", 4, "string", "5"]]}},
+    {"expect": {"type": "resync", "commit": 4}},
+    {"send": {"type": "frame", "kind": "tree", "commit": 6, "seen": 0,
+              "ops": [["create", 4, "ui-protocol:text", ["string", "5"]], ["insert", 0, 4, 0]],
+              "keys": [[4, "count"]]}},
+    {"expect": {"type": "ack", "commit": 6}},
+    {"state": {"commit": 6, "values": [[["count"], "string", "5"]]}},
+    {"expect-none": true}
+  ]
+}

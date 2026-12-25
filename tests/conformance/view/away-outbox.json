@@ -1,0 +1,39 @@
+{
+  "name": "away-outbox",
+  "end": "view",
+  "about": "A channel that drops leaves the view away with its tree. Each event fired then follows the offline table of the last frame that carried one: queue puts it in the outbox with an id, drop and block forget it and take no id; an event with no entry is queued.",
+  "setup": {"reports": [["change", "value"]]},
+  "steps": [
+    {"expect": {"type": "hello", "versions": [1]}},
+    {"send": {"type": "welcome", "version": [1, 0], "run": "run-1", "view": 1, "class": "full", "commit": 1}},
+    {"send": {"type": "frame", "kind": "tree", "commit": 1, "seen": 0,
+              "ops": [
+                ["create", 1, "ui-protocol:window", ["title", "T", "on-resize", [{"$kw": "resized"}]]],
+                ["create", 2, "ui-protocol:text-input", ["value", "", "on-change", [{"$kw": "name"}], "enabled", true]],
+                ["insert", 1, 2, 0],
+                ["create", 3, "ui-protocol:button", ["label", "Save", "on-click", {"$kw": "save"}, "enabled", true]],
+                ["insert", 1, 3, 1],
+                ["create", 4, "ui-protocol:text", ["string", "0"]],
+                ["insert", 1, 4, 2],
+                ["insert", 0, 1, 0]],
+              "keys": [[1, "w"], [2, "name"], [3, "save"], [4, "count"]],
+              "rules": [
+                {"handle": 2, "event": "change", "offline": "queue"},
+                {"handle": 3, "event": "click", "offline": "queue"}]}},
+    {"expect": {"type": "ack", "commit": 1}},
+    {"send": {"type": "frame", "kind": "ops", "commit": 2, "from": 1, "seen": 0, "ops": [],
+              "rules": [
+                {"handle": 1, "event": "resize", "offline": "drop"},
+                {"handle": 2, "event": "change", "offline": "queue"},
+                {"handle": 3, "event": "click", "offline": "block"}]}},
+    {"expect": {"type": "ack", "commit": 2}},
+    {"do": "break"},
+    {"state": {"link": "away", "commit": 2, "outbox": [], "values": [[["w", "name"], "value", ""]]}},
+    {"do": "fire", "path": ["w", "name"], "event": "change", "payload": ["Bo"]},
+    {"do": "fire", "path": ["w", "save"], "event": "click"},
+    {"do": "fire", "path": ["w"], "event": "resize", "payload": [800, 600]},
+    {"do": "fire", "path": ["w", "count"], "event": "click"},
+    {"do": "fire", "path": ["w", "name"], "event": "change", "payload": ["Bo B."]},
+    {"state": {"link": "away", "commit": 2, "outbox": [1, 2, 3], "results": [], "values": [[["w", "name"], "value", "Bo B."]]}}
+  ]
+}
