@@ -23,7 +23,9 @@
      ;; id would read and write the display's restoration record.
      (:forbid :id "display" :when (:view :display)
       :feedback "the view is not one of this wire")
-     (:forbid :id "foreign-view" :when (:view :foreign)
+     ;; A view is bound to the credential that attached it: another one of the same principal
+     ;; does not take it over.
+     (:forbid :id "foreign-view" :when (:or (:view :foreign) (:view :anothers))
       :feedback "the view is not one of this wire")
      (:forbid :id "other-principal" :when (:and (:view :own) (:principal :other))
       :feedback "the view belongs to another principal")
@@ -40,13 +42,14 @@ action is \"attach\"; the facts are in the context:
   (:minor N)       0 or 1, the minor of the channel
   (:credential C)  :open, :accepted, :refused, :expired, :revoked or :bad-code
   (:run R)         :live or :ended
-  (:view W)        :display, :own, :foreign or :new
+  (:view W)        :display, :own, :anothers, :foreign or :new
   (:principal P)   :same or :other, for an :own view
 
-The id of a rule that forbids is the reason of the refusal when the wire has such a reason,
-else the reason is DENIED; its feedback is the text. On a channel of minor 0 the ids PAIRING,
-EXPIRED and REVOKED, reasons of 1.1, are told as TOKEN. :ATTACH-RULES of MAKE-WIRE-ENDPOINT
-are laid on these and can only forbid more."
+A view of the endpoint is :ANOTHERS when a credential of the store attached it and the hello
+did not present that one, else :OWN. The id of a rule that forbids is the reason of the
+refusal when the wire has such a reason, else the reason is DENIED; its feedback is the text.
+On a channel of minor 0 the ids PAIRING, EXPIRED and REVOKED, reasons of 1.1, are told as
+TOKEN. :ATTACH-RULES of MAKE-WIRE-ENDPOINT are laid on these and can only forbid more."
   *attach-policy*)
 
 (defun attach-policy-with (rules)

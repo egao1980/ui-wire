@@ -481,7 +481,7 @@ store before :AUTHENTICATE, which cannot rescue a dead credential."
       ;; already, and must not lose it to this one.
       (if (not (channel-open-p (connection-channel connection)))
           (lost connection)
-          (multiple-value-bind (view transport id any-id-p) (view-asked-for endpoint message)
+          (multiple-value-bind (view transport id any-id-p) (view-asked-for endpoint message credential)
             (multiple-value-bind (act reason text)
                 (attach-verdict (endpoint-attach-policy endpoint)
                                 (attach-facts (connection-run connection) version minor fact
@@ -502,10 +502,10 @@ store before :AUTHENTICATE, which cannot rescue a dead credential."
                              (attach-paired connection code #'attach)
                              (attach)))))))))))
 
-(defun view-asked-for (endpoint hello)
-  "What the view of HELLO is to ENDPOINT, the :VIEW fact of the attach rules, and what is
-needed to act on it: the transport of an :OWN one; for a :NEW one the id to ask for, or NIL,
-and whether another id will do when the run gave that one up."
+(defun view-asked-for (endpoint hello credential)
+  "What the view of HELLO, which presented CREDENTIAL or none, is to ENDPOINT: the :VIEW fact of
+the attach rules, and what is needed to act on it: the transport of an :OWN one; for a :NEW one
+the id to ask for, or NIL, and whether another id will do when the run gave that one up."
   (let* ((run (wire-endpoint-run endpoint))
          (id (getf hello :view))
          (this-run-p (member (getf hello :run) (list nil (wire-endpoint-run-id endpoint))
@@ -513,7 +513,9 @@ and whether another id will do when the run gave that one up."
          (known-p (and id (attached-view run id)))
          (transport (and this-run-p known-p (view-transport endpoint id))))
     (cond ((eq id :display) :display)
-          (transport (values :own transport))
+          (transport (if (member (transport-credential transport) (list nil credential))
+                         (values :own transport)
+                         :anothers))
           ((not known-p) (values :new nil id (not this-run-p)))
           (this-run-p :foreign)
           (t (values :new nil nil nil)))))
