@@ -43,6 +43,8 @@ are its node's when it was made: a new run finds the node by them."
    (capabilities :initarg :capabilities :reader view-capabilities)
    (reports :initarg :reports :reader view-reports)
    (program :initarg :program :reader end-program)
+   (max-message-size :initarg :max-message-size :reader end-limit
+                     :documentation "The characters an inbound message may have, or NIL.")
    (channel :initform nil :accessor view-channel)
    (link :initform :away :accessor view-link :reader wire-view-link :reader end-state
          :documentation ":AWAY, :CONNECTING, :CONNECTED or :DETACHED.")
@@ -83,15 +85,20 @@ are its node's when it was made: a new run finds the node by them."
     (format stream "~S ~(~A~)" (wire-view-id view) (wire-view-link view))))
 
 (defun make-wire-view (&key id (class :full) root principal token (versions '(1)) capabilities
-                            reports (admission-rules (wire-admission-rules)))
+                         reports (admission-rules (wire-admission-rules))
+                         (max-message-size *max-message-size*))
   "A view that speaks the wire, link :AWAY until WIRE-VIEW-CONNECT.
 
 ID, CLASS, ROOT, PRINCIPAL, TOKEN, VERSIONS (majors) and CAPABILITIES (a plist) go into
 its hello. REPORTS: an alist of an event and the prop whose value it reports, as
-((:change . :value)). ADMISSION-RULES: see WIRE-ADMISSION-RULES."
+((:change . :value)). ADMISSION-RULES: see WIRE-ADMISSION-RULES. MAX-MESSAGE-SIZE: the
+characters an inbound message may have, NIL for any number; a longer one is malformed and
+is not decoded."
+  (check-type max-message-size size-limit)
   (make-instance 'wire-view :id id :class class :root root :principal principal :token token
                             :versions versions :capabilities capabilities :reports reports
-                            :program (admission-program :view admission-rules)))
+                            :program (admission-program :view admission-rules)
+                            :max-message-size max-message-size))
 
 ;;; ---- What the view shows ----
 

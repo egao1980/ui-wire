@@ -91,7 +91,8 @@
                (:file "view-test")
                (:file "session-test")
                (:file "conformance-test")
-               (:file "condition-test"))
+               (:file "condition-test")
+               (:file "review-test"))
   :perform (test-op (o c)
                     ;; RUN-SUITE, not RUN: ROVE:RUN calls LOAD-SYSTEM, a recursive OPERATE
                     ;; inside this perform. TEST-OP already loaded the system.

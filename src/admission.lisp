@@ -95,12 +95,22 @@ each type of the message table, :UNKNOWN and :MALFORMED. REASON is NIL for :NONE
 
 ;;; ---- Judging a text ----
 
-(defun read-message (text)
-  "TEXT decoded, and what it is to the admission rules: a type, :UNKNOWN or :MALFORMED."
-  (handler-case (let* ((message (decode-message text))
-                       (type (getf message :type)))
-                  (values message (if (keywordp type) type :unknown)))
-    (wire-decode-error () (values nil :malformed))))
+(defparameter *max-message-size* 1048576
+  "The characters one message, or one line of a stream channel, may have by default.")
+
+(deftype size-limit ()
+  "A bound in characters, or NIL for none."
+  '(or null (integer 1)))
+
+(defun read-message (text limit)
+  "TEXT decoded, and what it is to the admission rules: a type, :UNKNOWN or :MALFORMED. A
+TEXT of more than LIMIT characters is :MALFORMED and is not decoded."
+  (if (and limit (> (length text) limit))
+      (values nil :malformed)
+      (handler-case (let* ((message (decode-message text))
+                           (type (getf message :type)))
+                      (values message (if (keywordp type) type :unknown)))
+        (wire-decode-error () (values nil :malformed)))))
 
 (defun notice (reason message)
   "The ERROR message that answers MESSAGE, NIL for one that did not decode."
@@ -114,6 +124,9 @@ each type of the message table, :UNKNOWN and :MALFORMED. REASON is NIL for :NONE
 
 (defgeneric end-state (end)
   (:documentation "The state of END, as the admission rules name it."))
+
+(defgeneric end-limit (end)
+  (:documentation "The characters a message to END may have, or NIL for any number."))
 
 (defgeneric say (end message)
   (:documentation "Send MESSAGE, a plist, to the peer of END."))
@@ -130,7 +143,7 @@ each type of the message table, :UNKNOWN and :MALFORMED. REASON is NIL for :NONE
 
 (defun handle-text (end text)
   "Judge the inbound TEXT and carry the verdict out."
-  (multiple-value-bind (message what) (read-message text)
+  (multiple-value-bind (message what) (read-message text (end-limit end))
     (multiple-value-bind (action reason) (verdict (end-program end) (end-state end) what)
       (ecase action
         (:handle (handle-message end what message))

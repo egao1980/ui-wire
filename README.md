@@ -68,8 +68,10 @@ A run behind an endpoint, and a view that knows it only through a channel:
 (stack-ui:ui-stop *run*)
 ```
 
-- **The run end.** `wire-pump` belongs on the UI thread. A run with a loop uses `wire-serve` instead: one reader thread that hands every message to the run. An endpoint that faces a network needs `:authenticate`, a function of the hello that returns a principal, a name, `T` or NIL. Without it every claim is believed.
+- **The run end.** `wire-pump` belongs on the UI thread. A run with a loop uses `wire-serve` instead: one reader thread per connection that hands every message to the run; a channel that drops leaves the view away. An endpoint that faces a network needs `:authenticate`, a function of the hello that returns a principal, a name, `T` or NIL. Without it every claim is believed.
 - **Channels.** `make-memory-channel-pair` (one image) and `make-stream-channel` (JSON Lines over two character streams, which it closes). Another transport is a subclass of `wire-channel` with methods on `channel-send`, `channel-receive`, `channel-close` and `channel-open-p`. `channel-send` runs on the UI thread: a channel that can block has to buffer.
+- **Bounds.** `make-wire-endpoint` and `make-wire-view` take `:max-message-size`, the characters of one inbound message, and `make-stream-channel` takes `:max-line-length`. Both default to 1048576; `NIL` is no bound. A longer message or line is malformed: refused in the handshake, answered with `error malformed` afterwards. It is not decoded, and the rest of a long line is not kept. A `$int` of more than 4300 characters is malformed too (`json-protocol:*json-max-number-length*` when that is set).
+- **A value with no wire form** is the program's error, signalled where the run commits. A peer that asks for the same value later (an attach, a return, `resync`) gets the frame with `null` in its place, and a refusal leaves `current` out.
 - **Admission.** What an end does with a message in a state is a logic-protocol rule set. `(wire-admission-rules)` returns it and `:admission-rules` takes it with your own rules added; `(wire-admission-table)` shows it resolved.
 - **Conditions.** All are `wire-error`s: `wire-encode-error` (`use-value`: another datum), `wire-decode-error` (`use-value` for an unknown symbol), `wire-channel-closed`, and at the view end `wire-refused` (`continue`, or `use-value` with other versions). At the run end nothing a peer sends is signalled: it is answered.
 
@@ -96,31 +98,99 @@ In a pattern `{"$any": true}` matches anything, `{"$bind": "x"}` matches and rem
 
 ### Running the scripts against an end in another language
 
-Write a harness: a small program that owns the end under test and a channel to it. For each script:
+Two programs take part. The **player** reads a script, plays the steps in order and compares what comes back with the patterns. The **harness** owns the end under test and does for the player what does not go over the wire. There are two ways to have them:
 
-1. Make the end as `setup` says. A run end runs the conformance program (the contract specifies it: a window with a name field, a save button, a counter and an ask button) with the options of `setup` (`view-access`, `token`, `away-timeout`, `commit-history`). A view end is made with `id`, `class`, `principal`, `token`, `versions` and `reports`.
-2. Connect a channel. A view end says `hello` at once.
-3. Play the steps in order. Before each `expect`, `expect-none`, `expect-closed` and `state`, let the end handle everything it has been sent.
-4. Perform the `do` steps:
+- **The Lisp player with a harness in Lisp.** The player is `run-conformance-script`. Write a class with methods on the six generic functions below; `conformance-connect` returns a `wire-channel` to the other process (`make-stream-channel` over its standard output and input, or a class of your own for a socket). The harness also needs a way of its own, outside the wire, to tell that process to do a `do` step, to report its state and to say that it is quiet.
+- **A player of your own**, in the language of the end. It has to do what this section says, patterns included. The scripts are plain JSON.
 
-| End | `do` | Does |
-|-----|------|------|
-| run | `message` (`message`) | sends the decoded wire value to the program |
-| run | `advance` (`seconds`) | moves the run's clock |
-| run | `quit` | ends the run |
-| view | `fire` (`path`, `event`, `payload`) | the user acts on the node at the key path |
-| view | `resend` (`id`) | sends an event again under its id |
-| view | `note` (`path`, `data`) | notes restoration state for a node |
-| view | `fact` (`name`, `value`) | reports a view fact |
-| view | `close` | closes the view on purpose |
-| both | `break` | the channel drops without a `bye` |
-| both | `connect` | a new channel |
+| Generic function | The harness |
+|------------------|-------------|
+| `conformance-connect` | opens a new channel to the end and returns the suite's end of it. A view end says `hello` on it before this returns |
+| `conformance-break` | drops the channel, with no `bye` (`{"do": "break"}`) |
+| `conformance-do` | performs any other `do` step |
+| `conformance-settle` | returns when the end is quiet (see below) |
+| `conformance-state` | returns the state of a view end |
+| `conformance-close` | releases the end, once, when the script is over |
 
-5. For a `state` step report the keys the step names: `link`, `commit`, `run`, `view`, `outbox` (event ids), `results`, `rules`, `values` (`[key-path, prop, value]` each) and `missing` (key paths with no node).
+**1. Make the end** as the member `setup` of the script says. It is optional, and so is each key in it.
 
-The end conforms to wire 1.0 when every script of its side passes.
+| End | Key of `setup` | Value |
+|-----|----------------|-------|
+| run | `view-access` | a name: `"read"` (events are refused `denied`) or `"none"` (no view may attach) |
+| run | `token` | a string. The run accepts only a hello with this `token`, and takes its `principal` from that hello. Without the key every hello is accepted |
+| run | `away-timeout` | seconds after which a view that is away is given up |
+| run | `commit-history` | how many commits the run keeps to answer a return or a `resync` with `ops`; before them it answers with the `tree` |
+| view | `id` | the view id to ask for, a wire value |
+| view | `class` | the view class, a name |
+| view | `principal` | a name string or `[kind, name]`, as in `hello` |
+| view | `token` | the `token` of its hello, a string |
+| view | `versions` | the majors it speaks, an array of numbers |
+| view | `reports` | `[[event, prop], …]`, two names each: `[["change", "value"]]` says that the first payload value of `change` is the new `value` of the node, so the view shows it at once. Without the key no event reports a prop |
 
-In Lisp the same is `(ui-wire.conformance:run-conformance-script pathname)` for the reference ends, or with `:harness` an object that has methods on `conformance-connect`, `conformance-break`, `conformance-do`, `conformance-state`, `conformance-settle` and `conformance-close`. The report says whether the script passed and which step failed.
+A run end runs the conformance program, which the contract specifies: a window with a name field, a save button, a counter and an ask button.
+
+**2. Play the steps.** Open the first channel, then play each step and settle after it.
+
+`expect`, `expect-none` and `expect-closed` **read the channel without waiting**. An answer that comes a moment later is taken for silence. So settling must block until the end under test has handled everything it was sent, has written every answer, and those answers can be read at the suite's end. For an end in another process that means a question and an answer outside the wire, after what was sent has arrived there; a fixed pause is not enough. For a run end it includes the commit: program messages and events are handled, and the frames they cause are written. For a view end it includes the one `ack` that ends a batch. Settling after *every* step matters, since a view acknowledges what it handled together. A refusal is no error here: the view is `detached` and the script goes on.
+
+| Step | The player |
+|------|-----------|
+| `{"send": MESSAGE}` | puts the remembered values in the place of each `$ref` and writes the message as one JSON text. When MESSAGE is a JSON string, its characters are the text, sent exactly as they are and not as a JSON string: `{"send": "this is not JSON"}` sends `this is not JSON`. A channel the end has closed is no failure here |
+| `{"expect": PATTERN}` | takes one message and compares. Nothing there, or a closed channel, is a failure |
+| `{"expect-none": true}` | fails when a message waits. A closed channel passes |
+| `{"expect-closed": true}` | passes when the end has closed the channel **and** every message before that was taken. A message that still waits is a failure, and so is an open channel |
+| `{"do": OP, …}` | has the harness do OP (3) |
+| `{"state": {…}}` | asks the harness for the state and compares the keys the step names (4) |
+
+**3. The `do` steps.**
+
+| End | `do` | Members | Does |
+|-----|------|---------|------|
+| run | `message` | `message`: a wire value | sends the decoded value to the program |
+| run | `advance` | `seconds`: a number | moves the run's clock |
+| run | `quit` | | ends the run |
+| view | `fire` | `path`: an array of keys; `event`: a name; `payload`: an array of wire values, optional | the user acts on the node at the key path |
+| view | `resend` | `id`: a number | sends an event again under its id, also one that has its result |
+| view | `note` | `path`; `data`: a flat array, name and wire value in turn | notes restoration state for a node |
+| view | `fact` | `name`, `value`: wire values | reports a view fact |
+| view | `close` | | closes the view on purpose |
+| both | `break` | | the channel drops without a `bye` |
+| both | `connect` | | a new channel, on which the next steps are played |
+
+**4. The state** of a view end is one JSON object. Only view scripts have `state` steps.
+
+| Key | Value |
+|-----|-------|
+| `link` | `"away"`, `"connecting"`, `"connected"` or `"detached"` |
+| `commit` | the commit of the last frame applied; null before one |
+| `run` | the run id of the last `welcome`; null before one |
+| `view` | the view id, a wire value; null while the view has none |
+| `outbox` | the ids of the events that wait for the link, in order: `[2, 3]` |
+| `results` | every result taken since the view was made, once each, in the order it came, local ones (`gone`) included. The objects of a `results` message: `{"id": 2, "status": "refused", "reason": "disabled", "text": "…", "current": …}`; `id` and `status` always, the others when the result has them |
+| `rules` | the offline table the run sent last, the objects of a frame's `rules` in its order: `[{"handle": 2, "event": "change", "offline": "queue"}]`; `[]` when it is empty |
+| `tree` | what the view shows, an array of root nodes; `[]` before the first tree |
+
+A node of `tree` is an object with exactly these members:
+
+```json
+{"class": {"$sym": "ui-protocol:window"},
+ "key": "w",
+ "props": ["title", "Conformance", "on-close", null],
+ "children": [{"class": {"$sym": "ui-protocol:text"}, "key": "count", "props": ["string", "0"], "children": []}]}
+```
+
+`class` and `key` are wire values. The key of a node came in the `keys` of the frame that created it. `props` is a flat array, a prop name and its wire value in turn. The children are in the order they are shown.
+
+A step never names `tree`. It names two things the player looks up in it:
+
+- `values`: `[[key-path, prop, value], …]`. The node at the key path exists and the prop matches the value, a pattern. A prop the node does not have is null.
+- `missing`: `[key-path, …]`. There is no node at the key path.
+
+A key path is the array of keys from a root node down: `["w", "name"]` is the child `"name"` of the root `"w"`. Every other key of the step is a pattern for the member of the state with that name.
+
+**5. The report.** The player stops at the first step that fails. The end conforms to wire 1.0 when every script of its side passes.
+
+In Lisp `(ui-wire.conformance:run-conformance-script pathname)` plays a script against the reference end, and `:harness` puts another end under test. `conformance-report-passed-p` says whether it passed; `conformance-report-failures` has `(:step N :expected E :got G)`, steps counted from 0. `G` is the message or the state as JSON. For an `expect` it is `NIL` when nothing came and `:CLOSED` when the channel is closed. It is a string, the text of the error, when a method of the harness signalled or the step is of no known kind.
 
 ## Tests
 

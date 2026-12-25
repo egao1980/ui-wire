@@ -125,19 +125,33 @@ reason :NO-WIRE-FORM, with the restart USE-VALUE: another datum is encoded in it
 place."
   (datum-tree datum '()))
 
+(defun wire-form-p (datum)
+  "True when DATUM has a wire form."
+  (handler-case (progn (wire-value datum) t)
+    (wire-encode-error () nil)))
+
 ;;; ---- JSON to Lisp ----
 
 (defun tagged-string (tree)
   (if (stringp tree) tree (malformed tree "a string was expected")))
 
+(defun number-length-limit ()
+  "How many characters a $int may have: as many as json-protocol takes for a number, and
+its default when it is set to take any. Reading digits costs the square of their count."
+  (or json-protocol:*json-max-number-length* 4300))
+
 (defun decimal (text)
-  "The integer the decimal TEXT stands for: an optional - and ASCII digits."
-  (let ((start (if (and (plusp (length text)) (char= (char text 0) #\-)) 1 0)))
-    (if (and (< start (length text))
-             (loop for index from start below (length text)
-                   always (char<= #\0 (char text index) #\9)))
-        (parse-integer text)
-        (malformed text "no decimal integer"))))
+  "The integer the decimal TEXT stands for: an optional - and ASCII digits, no more
+characters than NUMBER-LENGTH-LIMIT."
+  (let ((start (if (and (plusp (length text)) (char= (char text 0) #\-)) 1 0))
+        (limit (number-length-limit)))
+    (cond ((> (length text) limit)
+           (malformed text "an integer of more than ~D characters" limit))
+          ((and (< start (length text))
+                (loop for index from start below (length text)
+                      always (char<= #\0 (char text index) #\9)))
+           (parse-integer text))
+          (t (malformed text "no decimal integer")))))
 
 (defun tagged-pair (tree)
   (let ((items (tree-items tree "the value of a tag")))

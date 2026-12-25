@@ -138,7 +138,8 @@ plist (:expected E :got G) of a failure.")
   (:method ((kind (eql :expect)) pattern step session)
     (declare (ignore step))
     (let ((got (next-message session)))
-      (cond ((member got '(nil :eof)) (list :expected pattern :got nil))
+      (cond ((null got) (list :expected pattern :got nil))
+            ((eq got :eof) (list :expected pattern :got :closed))
             ((matches-p pattern got (session-bindings session)) nil)
             (t (list :expected pattern :got got)))))
   (:method ((kind (eql :expect-none)) argument step session)
@@ -175,15 +176,32 @@ plist (:expected E :got G) of a failure.")
         finally (error 'ui-wire:wire-error :reason :malformed
                                            :text "a step of no kind the runner knows")))
 
+(defun failure-of (number step function)
+  "The failures, one or none, of the step NUMBER: what FUNCTION returns, or the error it
+signals. An end that is wrong often shows it by an error in its harness, and the report has
+to name the step all the same."
+  (let ((failure (handler-case (funcall function)
+                   (error (condition)
+                     (list :expected step :got (princ-to-string condition))))))
+    (and failure (list (list* :step number failure)))))
+
+(defun play-and-settle (step session)
+  "Play STEP and let the end under test handle it. Returns NIL or the plist of a failure."
+  (let ((harness (session-harness session)))
+    (unless (session-channel session)
+      (setf (session-channel session) (conformance-connect harness)))
+    (multiple-value-bind (kind argument) (step-kind step)
+      (or (play-step kind argument step session)
+          (progn (conformance-settle harness) nil)))))
+
 (defun play (steps harness)
-  "Play STEPS until one fails. Returns the failures."
-  (let ((session (make-session harness (conformance-connect harness))))
+  "Play STEPS until one fails. Returns the failures. The first channel is opened with the
+first step."
+  (let ((session (make-session harness nil)))
     (loop for step across steps
           for number from 0
-          do (multiple-value-bind (kind argument) (step-kind step)
-               (let ((failure (play-step kind argument step session)))
-                 (when failure (return (list (list* :step number failure)))))
-               (conformance-settle harness)))))
+          for failures = (failure-of number step (lambda () (play-and-settle step session)))
+          when failures return failures)))
 
 (defun reference-harness (script)
   "The end of this image that SCRIPT is for."
@@ -198,11 +216,24 @@ plist (:expected E :got G) of a failure.")
   "Play SCRIPT, a pathname or a decoded script, against the end under test behind HARNESS;
 without it against the reference end of this image. Returns a report
 (CONFORMANCE-REPORT-PASSED-P, -FAILURES, -SCRIPT). The runner stops at the first step
-that fails, and calls CONFORMANCE-CLOSE once, whatever happens."
+that fails, and calls CONFORMANCE-CLOSE once, whatever happens.
+
+A failure is (:step N :expected E :got G). G is the message or the state as JSON; for an
+EXPECT, NIL when nothing came and :CLOSED when the channel is closed; and the text of the
+error, a string, when a method of HARNESS signals or the step is none the runner knows. An
+error of CONFORMANCE-CLOSE is a failure of the last step."
   (let* ((script (if (pathnamep script)
                      (json-protocol:decode (uiop:read-file-string script :external-format :utf-8))
                      script))
-         (harness (or harness (reference-harness script))))
-    (unwind-protect
-         (make-report (member-value script "name") (play (member-value script "steps") harness))
-      (conformance-close harness))))
+         (steps (member-value script "steps"))
+         (last (1- (length steps)))
+         (harness (or harness (reference-harness script)))
+         (closed nil))
+    (flet ((finish ()
+             (unless (shiftf closed t) (conformance-close harness))
+             nil))
+      (unwind-protect
+           (let ((played (play steps harness))
+                 (left (failure-of last (and (plusp (length steps)) (elt steps last)) #'finish)))
+             (make-report (member-value script "name") (or played left)))
+        (finish)))))

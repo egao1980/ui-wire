@@ -35,6 +35,8 @@ name order."))
    (authenticate :initarg :authenticate :reader endpoint-authenticate)
    (versions :initarg :versions :reader endpoint-versions :documentation "The majors it speaks.")
    (program :initarg :program :reader endpoint-program)
+   (max-message-size :initarg :max-message-size :reader endpoint-max-message-size
+                     :documentation "The characters an inbound message may have, or NIL.")
    (lock :initform (bordeaux-threads:make-lock "ui-wire endpoint") :reader endpoint-lock)
    (connections :initform '() :accessor endpoint-connections :documentation "Newest first.")
    (transports :initform (make-hash-table :test #'equal) :reader endpoint-transports
@@ -92,7 +94,8 @@ across channels."))
   (format nil "run-~(~36R~)" (random (expt 2 96) (make-random-state t))))
 
 (defun make-wire-endpoint (run &key run-id authenticate (versions '(1))
-                                 (admission-rules (wire-admission-rules)))
+                                 (admission-rules (wire-admission-rules))
+                                 (max-message-size *max-message-size*))
   "The run end of the wire for RUN.
 
 RUN-ID: a string that names this run to a view that returns; the default is unique.
@@ -100,13 +103,16 @@ AUTHENTICATE: a function of the hello's plist. It returns a principal (kind name
 name (a person), T (accepted, the run's default principal) or NIL (refused, reason
 token). Without it the hello's own claim is taken: right in one process or on
 loopback, never on a network. VERSIONS: the majors it speaks. ADMISSION-RULES: see
-WIRE-ADMISSION-RULES."
+WIRE-ADMISSION-RULES. MAX-MESSAGE-SIZE: the characters an inbound message may have, NIL
+for any number; a longer one is malformed and is not decoded."
   (check-type run-id (or null string))
+  (check-type max-message-size size-limit)
   (make-instance 'wire-endpoint :run run
                                 :run-id (or run-id (fresh-run-id))
                                 :authenticate authenticate
                                 :versions versions
-                                :program (admission-program :run admission-rules)))
+                                :program (admission-program :run admission-rules)
+                                :max-message-size max-message-size))
 
 (defun wire-accept (endpoint channel)
   "A new WIRE-CONNECTION on CHANNEL, in state :HANDSHAKE. Any thread. Give it to
@@ -126,9 +132,24 @@ WIRE-PUMP on the UI thread, or to WIRE-SERVE."
   (bordeaux-threads:with-lock-held ((endpoint-lock endpoint))
     (values (gethash view (endpoint-transports endpoint)))))
 
+(defun remember (transport)
+  "TRANSPORT is the one of its view from now on, unless the view is given up already."
+  (let ((endpoint (transport-endpoint transport)))
+    (bordeaux-threads:with-lock-held ((endpoint-lock endpoint))
+      (unless (transport-parting transport)
+        (setf (gethash (transport-view transport) (endpoint-transports endpoint)) transport)))))
+
+(defun forget (transport)
+  "The view of TRANSPORT is given up: its id does not come back, so nothing is kept."
+  (let* ((endpoint (transport-endpoint transport))
+         (view (transport-view transport))
+         (transports (endpoint-transports endpoint)))
+    (bordeaux-threads:with-lock-held ((endpoint-lock endpoint))
+      (when (eq (gethash view transports) transport) (remhash view transports)))))
+
 (defun wire-view-acked (endpoint view)
   "The commit and the result id VIEW acknowledged last, as two values: NIL and 0 before
-any ack, NIL and NIL for a view ENDPOINT did not attach."
+any ack, NIL and NIL for a view ENDPOINT did not attach or that was given up."
   (let ((transport (view-transport endpoint view)))
     (if transport
         (values (transport-acked-commit transport) (transport-acked-results transport))
@@ -149,6 +170,9 @@ any ack, NIL and NIL for a view ENDPOINT did not attach."
 
 (defmethod end-state ((connection wire-connection))
   (connection-state connection))
+
+(defmethod end-limit ((connection wire-connection))
+  (endpoint-max-message-size (connection-endpoint connection)))
 
 (defun hang-up (channel)
   "Close CHANNEL. A channel that fails to close is as good as closed."
@@ -186,8 +210,20 @@ that fails breaks it: what the peer sent before is still read, then its view is 
       (hang-up (connection-channel connection)))
     (when (connection-closing connection) (shut connection))))
 
+(defvar *answering* nil
+  "True while a message of a peer is handled: what cannot be written is no condition then.")
+
+(defun answer-text (message)
+  "MESSAGE as text, with NIL in the place of each datum that has no wire form. The program
+was told of such a datum when it committed it; the peer that asks has no part in it."
+  (handler-bind ((wire-encode-error
+                   (lambda (condition)
+                     (when (eq (wire-error-reason condition) :no-wire-form)
+                       (use-value nil condition)))))
+    (encode-message message)))
+
 (defmethod say ((connection wire-connection) message)
-  (let ((text (encode-message message)))
+  (let ((text (if *answering* (answer-text message) (encode-message message))))
     (bordeaux-threads:with-lock-held ((connection-lock connection))
       (push text (connection-outbox connection)))
     (when (connection-served connection) (flush connection))))
@@ -254,17 +290,17 @@ that fails breaks it: what the peer sent before is still read, then its view is 
         when (eq kind :create)
           collect (list handle (ui-protocol:ui-handle-key run handle))))
 
-(defun hand-over (transport run view kind ops commit)
-  "Put the frame (KIND OPS COMMIT) of VIEW on its channel. HANDED and RULES change only
-when the frame is really on its way, so a frame that has no wire form leaves a gap the
-view sees."
+(defun hand-over (transport run view kind ops commit &optional (from (transport-handed transport)))
+  "Put the frame (KIND OPS COMMIT) of VIEW, whose ops start after the commit FROM, on its
+channel. HANDED and RULES change only when the frame is really on its way, so a frame that
+has no wire form leaves a gap the view sees."
   (let ((connection (transport-connection transport))
         (table (if (eq kind :end) nil (ui-protocol:ui-view-offline-rules run view))))
     (when (and connection (not (connection-broken connection)))
       (say connection
            (append (list :type :frame :kind kind :commit commit :ops ops
                          :seen (transport-seen transport)
-                         :from (if (eq kind :tree) nil (transport-handed transport))
+                         :from (if (eq kind :tree) nil from)
                          :keys (frame-keys run ops))
                    (when (or (eq kind :tree)
                              (and (eq kind :ops) (not (equal table (transport-rules transport)))))
@@ -273,11 +309,12 @@ view sees."
       (unless (eq kind :end) (setf (transport-rules transport) table)))))
 
 (defun part (transport reason)
-  "Tell the view it is given up on, unless it knows, and close its channel."
+  "Tell the view it is given up on, unless it knows, close its channel and forget it."
   (let ((connection (transport-connection transport)))
     (unless (shiftf (transport-parting transport) t)
       (when connection
         (say connection (list :type :link :link :detached :reason reason))))
+    (forget transport)
     (when connection (finish connection))))
 
 (defmethod ui-protocol:transport-frame ((transport wire-transport) run view kind ops commit)
@@ -327,6 +364,10 @@ accepted, as two values."
             ;; Nobody is there to be answered any more. The view may be back on a newer
             ;; channel already, and must not lose it to this one.
             ((not (channel-open-p (connection-channel connection))) (lost connection))
+            ;; The run names its own display so, though UI-VIEWS does not list it. A peer
+            ;; with that id would read and write the display's restoration record.
+            ((eq (getf message :view) :display)
+             (refuse connection :denied :text "the view is not one of this wire"))
             (t (setf (connection-version connection) version)
                (admit connection message principal))))))
 
@@ -383,8 +424,7 @@ gave ID up."
                              :transport transport
                              (and principal (list :principal principal)))))
             (setf (transport-view transport) view)
-            (bordeaux-threads:with-lock-held ((endpoint-lock endpoint))
-              (setf (gethash view (endpoint-transports endpoint)) transport))
+            (remember transport)
             (say-restoration connection))
         (ui-protocol:ui-view-denied () (deny :denied))
         (ui-protocol:ui-unknown-view ()
@@ -428,12 +468,13 @@ gave ID up."
   (list :id (getf event :id) :status :refused :reason :acked))
 
 (defun explained (run view result)
-  "RESULT with the run's explanation when it is a refusal."
+  "RESULT with the run's explanation when it is a refusal. A current value with no wire form
+is left out: NIL would say that the value is NIL."
   (if (eq (getf result :status) :refused)
       (append result
               (loop for (key value) on (ui-protocol:ui-explain run view (getf result :id))
                       by #'cddr
-                    when (member key '(:text :current))
+                    when (or (eq key :text) (and (eq key :current) (wire-form-p value)))
                       append (list key value)))
       result))
 
@@ -474,8 +515,7 @@ gave ID up."
         (commit (getf message :commit)))
     (multiple-value-bind (kind ops current)
         (ui-protocol:ui-resync run commit :view (transport-view transport))
-      (setf (transport-handed transport) commit)
-      (hand-over transport run (transport-view transport) kind ops current))))
+      (hand-over transport run (transport-view transport) kind ops current commit))))
 
 (defmacro peer-data ((connection message) &body body)
   "BODY gives the run what a peer sent. What the run rejects is answered, not signalled."
@@ -530,8 +570,8 @@ gave ID up."
   (when (listening-p connection)
     (if (eq text :eof)
         (lost connection)
-        (progn (handle-text connection text)
-               (flush connection)))))
+        (progn (let ((*answering* t)) (handle-text connection text))
+          (flush connection)))))
 
 (defun drain (connection)
   "Handle every text that is there. Returns how many."
@@ -560,24 +600,38 @@ the answers. Returns the number of messages handled. Nothing a peer sends signal
         (+ count (drain connection))
         count)))
 
+(defun give-to-run (connection text)
+  "Have the run handle TEXT, or :EOF, on its own thread. False when the run is over. The
+value of UI-RUN-ENQUEUE-CALL does not tell: it is NIL on a live run too."
+  (let ((run (connection-run connection)))
+    (when (ui-protocol:ui-run-live-p run)
+      (ui-protocol:ui-run-enqueue-call run (lambda () (take-text connection text)))
+      t)))
+
+(defun await-close (connection)
+  "Return when the run's thread has closed CONNECTION, or when the run is over: it may end
+with the call still in its queue."
+  (loop until (or (eq (connection-state connection) :closed)
+                  (not (ui-protocol:ui-run-live-p (connection-run connection))))
+        do (sleep 1/20)))
+
 (defun serve (connection)
-  "The reader thread of CONNECTION."
-  (loop with run = (connection-run connection)
-        until (eq (connection-state connection) :closed)
+  "The reader thread of CONNECTION. While the run lives its thread alone closes the
+connection; afterwards nobody else uses it, and this thread does."
+  (loop until (eq (connection-state connection) :closed)
         do (let ((text (hear (connection-channel connection) 1/4)))
              (cond ((null text) (refuse-orphan connection))
-                   ;; The run takes the text on its own thread.
-                   ((ui-protocol:ui-run-enqueue-call
-                     run (lambda () (take-text connection text))))
-                   ;; It is over: nobody else uses the connection any more.
+                   ((give-to-run connection text)
+                    (when (eq text :eof) (await-close connection)))
                    ((eq text :eof) (shut connection))
-                   (t (refuse-orphan connection)))
-             (when (eq text :eof) (return)))))
+                   (t (refuse-orphan connection))))))
 
 (defun wire-serve (connection)
   "Start a thread that reads CONNECTION and hands each message to the run with
 UI-RUN-ENQUEUE-CALL. What the run sends is written when it is made. For a run with a
-loop; do not pump the connection too. Returns CONNECTION."
-  (setf (connection-served connection) t)
-  (bordeaux-threads:make-thread (lambda () (serve connection)) :name "ui-wire reader")
+loop; do not pump the connection too. A connection that is served already keeps its one
+thread. Returns CONNECTION."
+  (unless (bordeaux-threads:with-lock-held ((connection-lock connection))
+            (shiftf (connection-served connection) t))
+    (bordeaux-threads:make-thread (lambda () (serve connection)) :name "ui-wire reader"))
   connection)
