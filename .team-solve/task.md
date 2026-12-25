@@ -1,115 +1,103 @@
 ---
-system: ui-wire
-test-system: ui-wire/tests
-brief: ../lane-cl-stack-ui-uw-7d2b/docs/capabilities/ui.md
+system: ui-wire/ws
+test-system: ui-wire/ws/tests
+brief: ../lane-cl-stack-ui-flutter-4c9e/docs/capabilities/ui.md
 ---
 
-# Slice UW: the wire of ui-protocol and its conformance suite (cl-stack#1104)
+# `ui-wire/ws`: the wire over a WebSocket (ui-wire#3)
 
-Brief: `docs/capabilities/ui.md` in cl-stack, sections **"UW contract"**,
-**"UW contract decisions"** and **"Tests (slice UW)"** (the contract of this
-slice), on top of **"UD contract"**, **"UR contract"**, **"UL contract"** and
-**"UV contract"** with **"UV as built (0.7.0)"** (what ui-protocol 0.7.0 does).
+Brief: `docs/capabilities/ui.md` in cl-stack, section **"`ui-wire/ws` contract
+(the wire over a WebSocket)"** (the contract of this slice), on top of **"UW
+contract"** and **"UW as built (ui-wire 0.1.0)"** (the wire, its channels, the
+endpoint and the view as they are).
 
 ## What exists (the contract; read-only)
 
-- `tests/*.lisp`: the Rove tests, one package `ui-wire/tests`, nine files:
-  `value-test`, `message-test`, `admission-test`, `channel-test`,
-  `endpoint-test`, `view-test`, `session-test`, `conformance-test`,
-  `condition-test`, with the helpers in `tests/package.lisp`. 113 tests; 110
-  fail now because the functions they call do not exist.
-- `tests/conformance/`: `protocol.json` (the wire version, the message table,
-  the admission table, the reasons), `run/*.json` (25 scripts for an
-  implementation of the run end) and `view/*.json` (15 scripts for an
-  implementation of the view end). They are data and they are the specification:
-  the Lisp ends replay them, and so does a view or a run in another language.
-- `ui-wire.asd`: the systems `ui-wire` (0.1.0), `ui-wire/conformance` and
-  `ui-wire/tests`. The component list of `ui-wire/tests` is final. The lists of
-  `ui-wire` and of the module `conformance` are a skeleton: add files after the
-  ones that are there.
-- `src/package.lisp` and `conformance/package.lisp`: the two packages with every
-  exported symbol. `src/conditions.lisp`: the conditions. `src/channel.lisp`:
-  `wire-channel` and its four generic functions. `conformance/harness.lisp`: the
-  harness protocol. They are the contract's API; add to them only what the brief
-  names.
+- `tests/ws/*.lisp`: the Rove tests, one package `ui-wire/ws/tests`:
+  `ws-channel-test`, `ws-listener-test`, `ws-session-test`, with the helpers in
+  `tests/ws/package.lisp`. 44 tests. They fail now because the functions they
+  call do not exist. Every socket in them is a real one on 127.0.0.1.
+- `ui-wire.asd`: the systems `ui-wire/ws` (0.2.0) and `ui-wire/ws/tests`. The
+  component list of `ui-wire/ws/tests` is final. The list of `ui-wire/ws` is a
+  skeleton: add files after `package`. Its `:depends-on` is the contract's;
+  add a first-party cl-stack system only if the brief names it.
+- `ws/package.lisp`: the package `ui-wire.ws` with every exported symbol.
+- `src/package.lisp`: `ui-wire` exports one more symbol,
+  `wire-endpoint-authenticated-p`.
+- `ui-wire` 0.1.0 as it is: its own tests (`ui-wire/tests`, 130) pass and stay
+  green. They are run by `asdf:test-system "ui-wire"`.
 
 ## What to build
 
-In `ui-wire` (package `ui-wire`, nickname `stack-ui-wire`), as the brief's
-section **"UW contract"** says, paragraph by paragraph:
+In `ui-wire/ws` (directory `ws/`, package `ui-wire.ws`), as the brief's section
+says, table by table:
 
-1. **Values and names**: `wire-value`, `wire-datum`, `wire-name`,
-   `wire-keyword`, `wire-op`, `wire-op-datum`.
-2. **Messages**: `encode-message`, `decode-message`, `wire-message-types`,
-   `wire-reserved-types`, `wire-versions`.
-3. **Admission**: `wire-admission-rules` (logic-protocol rules as data) and
-   `wire-admission-table`; both ends decide by these rules.
-4. **Channels**: `make-memory-channel-pair`, `make-stream-channel`, and the
-   methods of `channel-send`, `channel-receive`, `channel-close`,
-   `channel-open-p` for them.
-5. **The run end**: `wire-endpoint`, `make-wire-endpoint`,
-   `wire-endpoint-run`, `wire-endpoint-run-id`, `wire-endpoint-connections`,
-   `wire-view-acked`, `wire-connection`, `wire-accept`, `wire-pump`,
-   `wire-serve`, `wire-connection-state`, `wire-connection-view`,
-   `wire-connection-capabilities`, `wire-transport`.
-6. **The view end**: `wire-view`, `make-wire-view`, `wire-view-connect`,
-   `wire-view-pump` and the `wire-view-*` readers and operations the package
-   exports.
+1. `+wire-subprotocol+`.
+2. **The channel**: `ws-channel`, `make-ws-channel`, `ws-channel-connection`
+   and the methods of `channel-send`, `channel-receive`, `channel-close`,
+   `channel-open-p`. Any thread may call them; ws-protocol calls the
+   connection's handlers on threads of its own.
+3. **The view end**: `wire-dial`, `wire-dial-error` with its readers.
+4. **The run end**: `wire-listener`, `make-wire-listener`,
+   `start-wire-listener`, `stop-wire-listener`, `with-wire-listener`, the
+   `wire-listener-*` readers, `wire-listener-app`, `wire-listener-open` with its
+   `continue` restart. "What the app answers" and "Origins" in the brief are
+   the rules; the origin decision is a policy-protocol policy, not a `cond`
+   chain, and a refusal can say which rule refused.
 
-In `ui-wire/conformance` (package `ui-wire.conformance`), as the brief's
-paragraphs **"The conformance program"** and **"The conformance suite"** say:
+In `ui-wire` (`src/`): `wire-endpoint-authenticated-p`.
 
-7. `conformance-program` and `make-conformance-run`.
-8. `conformance-scripts`, `run-conformance-script` (the script runner with its
-   patterns and steps), `conformance-report-passed-p`,
-   `conformance-report-failures`, `conformance-report-script`.
-9. The two reference harnesses: methods of `conformance-connect`,
-   `conformance-break`, `conformance-do`, `conformance-state`,
-   `conformance-settle` and `conformance-close` for the Lisp run end and the
-   Lisp view end.
-
-Also finish `README.md` where it says what is not built yet, and add a demo
-under `cl-stack-demos/harness/ui/` (a run behind an endpoint and a wire view
-over a memory channel and over a stream channel, with the captured output):
-that is part of the lane, after the tests pass.
+Also: a section "Over a WebSocket (`ui-wire/ws`)" in `README.md` (what it is,
+the dial, the listener, the origin rule, the `:app` seam, what is not built:
+`wss` in the listener's own server, static files).
 
 ## Rules for every agent
 
 - **Lisp source only through the `lisp-code` MCP server.** `.lisp` and `.asd`
   files are read with `source-outline`, `source-read`, `source-find-*` and
   written with `edit` (op `new-file` for a new file; several changes in one
-  call). No generic read, write, grep or shell text tool on Lisp source. JSON
-  and Markdown use the ordinary file tools.
-- **Every shell command goes through the wrapper**, from the workspace root:
-  `pwsh scripts/run_cmd.ps1 -- <command>` (git:
-  `pwsh scripts/run_cmd.ps1 -C <dir> -- git ...`). It prints the last ten lines
-  and the path of the full log; read the log with the file reader.
+  call). No generic read, write, grep or shell text tool on Lisp source.
+  Markdown uses the ordinary file tools.
+- **Every shell command goes through the wrapper**, from the workspace root
+  `D:\work\cl-workspace`: `pwsh scripts/run_cmd.ps1 -- <command>` (git:
+  `pwsh scripts/run_cmd.ps1 -C <dir> -- git ...`). PowerShell, not Git Bash. It
+  prints the last ten lines and the path of the full log; read the log with the
+  file reader.
 - **One named `lisp-image` connection** for the whole step: load the checkout,
   reproduce one case, edit, `repl-compile` the changed forms, run that case
   again on the same connection. No temporary driver scripts, no new process per
   change. Pass the connection's name on every `repl-*` call: other lanes have
-  images of their own on the same server.
-- **Public interface only.** Outside `ui-wire` use only what a system exports:
-  no `pkg::internal`, no `find-symbol`, in tests and in `ui-wire/conformance`
-  too (it uses only what `ui-wire` exports). Something missing from
-  ui-protocol, json-protocol or logic-protocol is written in notes.md as an
-  issue for the coordinator to file. It is not worked around.
-- **Own stack first.** JSON text only through `json-protocol:encode` and
-  `json-protocol:decode`. The admission table is logic-protocol rules evaluated
-  on `logic-protocol:*logic-backend*`: no `cond` chain over states and types,
-  no private rule interpreter. No private JSON encoder or parser. No new
-  third-party dependency; `json-backend-jzon` is not a dependency (the wire
-  works on json-protocol's built-in backend and on any backend a program
-  loads).
-- **Errors are conditions with restarts** (`wire-error` and its subtypes, as
-  `src/conditions.lisp` and the brief say). Nothing a peer sends is a condition
-  on the run end: it is answered as data.
-- ui-protocol is not edited and not vendored. The wire runs on the published
-  0.7.0.
+  images of their own on the same server; never use or stop theirs.
+- **Starting the image.** `repl-spawn` with `command: "ros +Q run --"` and
+  `directory` the checkout's directory name. The image then has no systems:
+  evaluate the form in `.team-solve/registry.lisp` once (read that one file
+  with the ordinary reader and pass its text to `repl-eval`): it puts this
+  checkout and the newest version of every installed stack system on the ASDF
+  registry. Then `(asdf:load-system "ui-wire/ws/tests")`. Run the suite with
+  `(rove:run-suite :ui-wire/ws/tests)` on a thread of its own or as a job: it
+  takes about 30 s, and one eval call must stay under a minute.
+- **Public interface only.** Outside its own system code uses only what a
+  system exports: no `pkg::internal`, no `find-symbol`. `ui-wire/ws` is another
+  system than `ui-wire`: it uses what `ui-wire` exports (that is why
+  `wire-endpoint-authenticated-p` is exported). Something missing from
+  ws-protocol, its backend, http-server-protocol, policy-protocol or ui-protocol
+  is written in notes.md as an issue for the coordinator to file. It is not
+  worked around.
+- **Own stack first.** The server is http-server-protocol's with
+  `http-server-backend-hunchentoot`; the upgrade is `ws:upgrade`; the client is
+  `ws:connect`. No direct use of Hunchentoot, Clack, websocket-driver or
+  usocket; no private handshake, framing or HTTP code; nothing reads a file.
+  No new third-party dependency.
+- **Errors are conditions with restarts** (cl-stack-conditions): typed
+  conditions under `wire-error`, standard restart names, no `ignore-errors`
+  and no catch-all `error` handler in `ws/` or `src/`.
+- ws-protocol 0.9.0 and ws-backend-websocket-driver 0.12.0 are not edited.
 - `tests/`, this file and the brief are read-only. Do not delete, skip or
-  weaken an assertion; do not special-case a script. A sealed test that cannot
-  pass is reported to the coordinator with the reason.
-- Do not push, do not open pull requests or issues, do not run queue commands.
-  Commits end with the `Co-Authored-By:` line the coordinator gives and carry
-  no session id.
-- Stop only the processes you started.
+  weaken an assertion. A sealed test that cannot pass is reported to the
+  coordinator with the reason.
+- Do not push, do not open pull requests or issues, do not run queue commands,
+  do not run `cl-repo`. Commits end with the line
+  `Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>` and carry no
+  session id.
+- Stop only the processes you started. Leave no server listening and no thread
+  running when you return.

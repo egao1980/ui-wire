@@ -1,5 +1,5 @@
 (defsystem "ui-wire"
-  :version "0.1.0"
+  :version "0.2.0"
   :description "The versioned wire between a ui-protocol run and a view that is not Lisp or not in the same image: messages, their JSON encoding, at-most-once events with acknowledgements, resync, and a conformance suite for both ends (slice UW)"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -97,4 +97,40 @@
                     ;; RUN-SUITE, not RUN: ROVE:RUN calls LOAD-SYSTEM, a recursive OPERATE
                     ;; inside this perform. TEST-OP already loaded the system.
                     (unless (symbol-call :rove :run-suite :ui-wire/tests)
+                      (error "tests failed for ~A" (component-name c)))))
+
+;;; The wire over a WebSocket (ui-wire#3; cl-stack ui.md, "ui-wire/ws contract").
+;;; The component list is a skeleton: add files after the package.
+(defsystem "ui-wire/ws"
+  :version "0.2.0"
+  :description "ui-wire over a WebSocket: a wire-channel on a ws-protocol connection, a dial for a view, a listener for an endpoint"
+  :author "Nikolai Matiushev"
+  :license "MIT"
+  :depends-on ("ui-wire"
+               (:version "ws-protocol" "0.9.0")
+               (:version "ws-backend-websocket-driver" "0.12.0")
+               "ws-backend-websocket-driver/server"
+               (:version "http-server-protocol" "0.9.0")
+               "http-server-backend-hunchentoot"
+               "policy-protocol"
+               "bordeaux-threads")
+  :pathname "ws"
+  :serial t
+  :components ((:file "package"))
+  :in-order-to ((test-op (test-op "ui-wire/ws/tests"))))
+
+(defsystem "ui-wire/ws/tests"
+  :depends-on ("ui-wire/ws" "ui-wire/conformance"
+               (:version "ui-protocol" "0.7.0") "ui-protocol/headless"
+               "bordeaux-threads"
+               (:version "rove" "0.15.1") (:version "rove-fixtures" "0.1.2"))
+  :pathname "tests/ws"
+  :serial t
+  ;; The contract: this list is final.
+  :components ((:file "package")
+               (:file "ws-channel-test")
+               (:file "ws-listener-test")
+               (:file "ws-session-test"))
+  :perform (test-op (o c)
+                    (unless (symbol-call :rove :run-suite :ui-wire/ws/tests)
                       (error "tests failed for ~A" (component-name c)))))
