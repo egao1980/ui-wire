@@ -48,6 +48,9 @@ MAKE-CREDENTIAL-STORE. It holds digests, no token and no code. Any thread may us
    (principal :initarg :principal :reader credential-principal)
    (issued :initarg :issued :reader credential-issued)
    (expires :initarg :expires :reader credential-expires)
+   (expired :initform nil :accessor credential-expired
+            :documentation "True once it was seen past its end. NIL to T once, as REVOKED: a
+clock that is set back does not bring it back.")
    (revoked :initform nil :accessor credential-revoked :reader credential-revoked-p
             :documentation "Goes from NIL to T once, so it is read without the lock.")
    (digest :initarg :digest :reader credential-digest :documentation "Of the token.")
@@ -123,12 +126,19 @@ are those of secrets-protocol:RANDOM-BYTES."
 
 ;;; ---- Credentials ----
 
-(defun credential-state (credential)
-  ":REVOKED, :EXPIRED or :LIVE. Revoked wins."
+(defun state-at (credential now)
+  "The state of CREDENTIAL at NOW. An end that is seen here is final."
   (let ((expires (credential-expires credential)))
+    (when (and expires (>= now expires))
+      (setf (credential-expired credential) t))
     (cond ((credential-revoked-p credential) :revoked)
-          ((and expires (>= (store-time (credential-home credential)) expires)) :expired)
+          ((credential-expired credential) :expired)
           (t :live))))
+
+(defun credential-state (credential)
+  ":REVOKED, :EXPIRED or :LIVE. Revoked wins. A credential that was seen dead stays dead, also
+when the clock is set back."
+  (state-at credential (store-time (credential-home credential))))
 
 (defun credential-life (credential)
   "The seconds CREDENTIAL lives from its issue, or NIL for no end."
@@ -162,7 +172,10 @@ default. LIFE: the seconds it lives, NIL for no end."
 
 (defun list-credentials (store)
   "The credentials of STORE in the order of issue, a fresh list. Dead ones are on it."
-  (with-store (store) (reverse (store-credentials store))))
+  (let ((now (store-time store))
+        (credentials (with-store (store) (reverse (store-credentials store)))))
+    (dolist (credential credentials credentials)
+      (state-at credential now))))
 
 (defun revoke-credential (store credential)
   "Revoke CREDENTIAL, a credential of STORE or its id, and return it. Sessions that attached
@@ -219,9 +232,12 @@ spaces and hyphens do not count; O is 0, I and L are 1."
   "What SPEND-CODE compares with when no code is live: the digest of nothing, and no secret.")
 
 (defun live-code (store now)
-  "The PAIRING-CODE of STORE when it lives at NOW, or NIL. The caller has the lock."
+  "The PAIRING-CODE of STORE when it lives at NOW, or NIL. One that is past its end is dropped,
+so a clock that is set back does not bring it back. The caller has the lock."
   (let ((code (store-code store)))
-    (and code (< now (code-dies code)) code)))
+    (when (and code (>= now (code-dies code)))
+      (setf (store-code store) nil))
+    (store-code store)))
 
 (defun issue-pairing-code (store name &key principal (life *credential-life*))
   "Issue a pairing code, in the place of the one before. Returns the code as it is shown,
@@ -296,7 +312,7 @@ with the restart USE-VALUE. A BASE with a fragment signals it with the reason :U
 
 (defmethod print-object ((store credential-store) stream)
   (print-unreadable-object (store stream :type t :identity t)
-    (let ((count (length (list-credentials store))))
+    (let ((count (with-store (store) (length (store-credentials store)))))
       (format stream "~D credential~:P" count))))
 
 (defmethod print-object ((credential credential) stream)
