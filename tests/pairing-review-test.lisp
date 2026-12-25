@@ -144,3 +144,97 @@
         (ui:ui-send '(:bump) run)
         (dotimes (i 3) (hl:ui-step run))
         (ok (null (ui:ui-views run)))))))
+
+;;; ---- Q2: a return is for the credential that attached the view ----
+
+(defparameter *anothers-table*
+  '((((:version :common) (:minor 1) (:credential :accepted) (:run :live) (:view :anothers))
+     :forbid "foreign-view")
+    (((:version :common) (:minor 0) (:credential :accepted) (:run :live) (:view :anothers))
+     :forbid "foreign-view")
+    ;; whoever the hello is for
+    (((:version :common) (:minor 1) (:credential :accepted) (:run :live) (:view :anothers)
+      (:principal :same))
+     :forbid "foreign-view")
+    ;; and after what comes first at any view
+    (((:version :common) (:minor 1) (:credential :revoked) (:run :live) (:view :anothers))
+     :forbid "revoked")
+    (((:version :common) (:minor 0) (:credential :refused) (:run :live) (:view :anothers))
+     :forbid "token")
+    (((:version :common) (:minor 1) (:credential :bad-code) (:run :live) (:view :anothers))
+     :forbid "pairing")
+    (((:version :common) (:minor 1) (:credential :accepted) (:run :ended) (:view :anothers))
+     :forbid "ended"))
+  "(facts effect rule-id) for a view that another credential attached.")
+
+(deftest the-rules-bind-a-view-to-its-credential
+  (let* ((attach (wire:wire-attach-policy))
+         (form (policy:policy-to-lisp attach :function-name 'attach-by-code))
+         (decide (compile nil (list* 'lambda (cddr form)))))
+    (dolist (row *anothers-table*)
+      (destructuring-bind (facts effect id) row
+        (let ((decision (attach-decision attach facts)))
+          (ok (equal decision
+                     (list effect id (third (assoc id *attach-rules* :test #'equal))))
+              (format nil "~S" facts)))
+        (ok (equal (multiple-value-list (funcall decide facts)) (list effect id))
+            "the generated function agrees")))))
+
+(defparameter *foreign-refused*
+  '(:type :refused :reason :denied :text "denied: the view is not one of this wire"))
+
+(deftest a-view-returns-only-for-the-credential-that-attached-it
+  (let* ((store (clocked-store))
+         (laptop (wire:issue-credential store "laptop" :principal "Ada"))
+         (phone (wire:issue-credential store "phone" :principal "Ada")))
+    (with-store-run (run endpoint store)
+      (flet ((return-to-1 (&rest hello)
+               (apply #'answers run endpoint :minor 1 :view 1 :run "run-1" hello)))
+        (multiple-value-bind (connection peer) (attach run endpoint :token laptop :minor 1)
+          (testing "while its channel is open: the session there goes on"
+            (ok (equal (return-to-1 :token phone) (list *foreign-refused*)))
+            (turn run connection)
+            (ok (eq (wire:wire-connection-state connection) :attached))
+            (ok (null (hear-all peer))))
+          (testing "nor with a hello that leaves RUN out"
+            (ok (equal (answers run endpoint :minor 1 :view 1 :token phone)
+                       (list *foreign-refused*))))
+          (wire:channel-close peer)
+          (turn run connection))
+        (testing "while it is away"
+          (ok (equal (return-to-1 :token phone) (list *foreign-refused*)))
+          (ok (eq (ui:ui-view-link run 1) :away)))
+        (testing "a pairing makes a credential of its own, which attached no view"
+          (let ((code (wire:issue-pairing-code store "tablet" :principal "Ada")))
+            (ok (equal (return-to-1 :pairing code) (list *foreign-refused*)))
+            (ok (not (wire:pairing-code-live-p store)) "the code is spent all the same")
+            (ok (= (length (wire:list-credentials store)) 2))))
+        (testing "the credential that attached it"
+          (ok (eql (getf (first (return-to-1 :token laptop)) :view) 1)))))))
+
+(deftest a-view-attached-by-authenticate-returns-for-its-principal
+  (let* ((store (clocked-store))
+         (laptop (wire:issue-credential store "laptop" :principal "Ada"))
+         (bo (wire:issue-credential store "bo" :principal "Bo")))
+    (with-store-run (run endpoint store
+                         :authenticate (lambda (hello)
+                                         (and (member (getf hello :token) '("one" "two")
+                                                      :test #'equal)
+                                              "Ada")))
+      (flet ((return-to (view token)
+               (multiple-value-bind (connection peer messages)
+                   (attach run endpoint :minor 1 :view view :run "run-1" :token token)
+                 (wire:channel-close peer)
+                 (turn run connection)
+                 (first messages))))
+        (let ((theirs (attach-and-drop run endpoint :token "one"))
+              (ours (attach-and-drop run endpoint :token laptop)))
+          (testing "no credential attached it: the rule of 0.2.0"
+            (ok (eql (getf (return-to theirs "two") :view) theirs))
+            (ok (eql (getf (return-to theirs laptop) :view) theirs))
+            (ok (equal (return-to theirs bo)
+                       '(:type :refused :reason :denied
+                         :text "denied: the view belongs to another principal"))))
+          (testing "a view of a credential is not the function's to give"
+            (ok (equal (return-to ours "one") *foreign-refused*))
+            (ok (eql (getf (return-to ours laptop) :view) ours))))))))
