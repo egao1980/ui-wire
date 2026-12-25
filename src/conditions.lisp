@@ -24,6 +24,12 @@
   ((channel :initarg :channel :initform nil :reader wire-error-channel))
   (:documentation "CHANNEL-SEND on a channel that is closed."))
 
+(define-condition wire-credential-error (wire-error) ()
+  (:documentation "The credential store or PAIRING-URL cannot do what it was asked. Reasons:
+:UNKNOWN (restart CONTINUE: nothing is revoked), :NOT-A-CODE (restart USE-VALUE: a code in
+its place), :URL (the URL has a fragment already), :RANDOM (the random source did not give
+the octets). It does not hold what the function was handed, which may be a secret."))
+
 (define-condition wire-refused (wire-error)
   ((versions :initarg :versions :initform nil :reader wire-error-versions))
   (:documentation "The run end refused the view's hello. Signalled from WIRE-VIEW-PUMP with

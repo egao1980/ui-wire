@@ -1,12 +1,12 @@
 (in-package #:ui-wire)
 
-;;; The messages of wire version 1.0. The table is the only place that names a type
+;;; The messages of wire version 1.1. The table is the only place that names a type
 ;;; or a key: encoding, decoding, WIRE-MESSAGE-TYPES and the :KNOWN facts of the
 ;;; admission rules read it.
 
 (defun wire-versions ()
   "The versions this wire speaks, (major minor) each."
-  (list (list 1 0)))
+  (list (list 1 1)))
 
 (defparameter *event-field*
   '(:record ((:id :count))
@@ -29,27 +29,31 @@
 
 (defparameter *messages*
   '((:hello :to-run
-     ((:versions (:list :count)))
-     ((:view :value) (:class :name) (:root :path) (:principal :principal) (:commit :count)
-      (:run :text) (:token :text) (:capabilities :object)))
+            ((:versions (:list :count)))
+            ((:view :value) (:class :name) (:root :path) (:principal :principal) (:commit :count)
+             (:run :text) (:token :text) (:capabilities :object)
+             ;; 1.1
+             (:minor :count) (:pairing :text)))
     (:events :to-run ((:events (:list :event))) ())
     (:ack :to-run () ((:commit :count) (:results :count)))
     (:resync :to-run () ((:commit :count)))
     (:facts :to-run ((:facts (:list (:tuple :value :value)))) ())
     (:bye :to-run () ())
     (:welcome :to-view
-     ((:version (:tuple :count :count)) (:run :text) (:view :value) (:class :name)
-      (:commit :count))
-     ((:root :path)))
+              ((:version (:tuple :count :count)) (:run :text) (:view :value) (:class :name)
+               (:commit :count))
+              ((:root :path)
+               ;; 1.1
+               (:credential :text) (:expires :count)))
     (:refused :to-view ((:reason :name)) ((:versions (:list :count)) (:text :text)))
     (:frame :to-view
-     ((:kind (:one-of :tree :ops :end)) (:commit :count) (:ops (:list :op)) (:seen :count))
-     ((:from :count) (:keys (:list (:tuple :count :value)))
-      (:rules (:list (:positional ((:handle :count) (:event :name) (:offline :name)))) :kept)))
+            ((:kind (:one-of :tree :ops :end)) (:commit :count) (:ops (:list :op)) (:seen :count))
+            ((:from :count) (:keys (:list (:tuple :count :value)))
+             (:rules (:list (:positional ((:handle :count) (:event :name) (:offline :name)))) :kept)))
     (:results :to-view
-     ((:results (:list (:record ((:id :count) (:status :name))
-                        ((:reason :name) (:text :text) (:current :value :kept))))))
-     ())
+              ((:results (:list (:record ((:id :count) (:status :name))
+                                         ((:reason :name) (:text :text) (:current :value :kept))))))
+              ())
     (:link :to-view ((:link (:one-of :detached))) ((:reason :name)))
     (:restoration :both ((:entries (:list :entry))) ((:replace :flag)))
     (:ping :both () ((:n :value)))

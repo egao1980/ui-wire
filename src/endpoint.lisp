@@ -21,6 +21,9 @@
   (:documentation "The run id, a string: WELCOME tells it and a returning view repeats it. It is
 no secret."))
 
+(defgeneric wire-endpoint-credentials (endpoint)
+  (:documentation "The CREDENTIAL-STORE of ENDPOINT, or NIL."))
+
 (defgeneric wire-connection-state (connection)
   (:documentation "The state of CONNECTION: :HANDSHAKE, :ATTACHED or :CLOSED."))
 
@@ -28,11 +31,18 @@ no secret."))
   (:documentation "The capabilities of the hello on CONNECTION: a plist with keyword keys in
 name order."))
 
+(defgeneric wire-connection-credential (connection)
+  (:documentation "The CREDENTIAL of the store that CONNECTION attached with, or NIL: before the
+attach, with no store, and when :AUTHENTICATE accepted the hello."))
+
 (defclass wire-endpoint ()
   ((run :initarg :run :reader wire-endpoint-run :documentation "The run it stands in front of.")
    (run-id :initarg :run-id :reader wire-endpoint-run-id
            :documentation "The run id, a string: what WELCOME tells and a returning view repeats.")
    (authenticate :initarg :authenticate :reader endpoint-authenticate)
+   (credentials :initarg :credentials :reader wire-endpoint-credentials)
+   (attach-policy :initarg :attach-policy :reader endpoint-attach-policy
+                  :documentation "The rules that admit a hello, the program's among them.")
    (versions :initarg :versions :reader endpoint-versions :documentation "The majors it speaks.")
    (program :initarg :program :reader endpoint-program)
    (max-message-size :initarg :max-message-size :reader endpoint-max-message-size
@@ -53,6 +63,8 @@ name order."))
    (state :initform :handshake :accessor connection-state :reader wire-connection-state
           :documentation ":HANDSHAKE, :ATTACHED or :CLOSED.")
    (version :initform nil :accessor connection-version :documentation "(major minor), agreed on.")
+   (credential :initform nil :accessor connection-credential :reader wire-connection-credential
+               :documentation "The CREDENTIAL its session lives with, or NIL. No secret.")
    (capabilities :initform '() :accessor connection-capabilities
                  :reader wire-connection-capabilities
                  :documentation "The hello's capabilities: a plist in name order.")
@@ -70,6 +82,8 @@ name order."))
   ((endpoint :initarg :endpoint :reader transport-endpoint)
    (claimed :initarg :claimed :reader transport-claimed
             :documentation "False when the view was attached with no principal: the run's default.")
+   (credential :initarg :credential :reader transport-credential
+               :documentation "The CREDENTIAL that attached the view, or NIL. No secret.")
    (view :initform nil :accessor transport-view)
    (connection :initform nil :accessor transport-connection
                :documentation "The channel the view has now, or NIL.")
@@ -93,7 +107,8 @@ across channels."))
   "A run id no other run has, in this process or in another."
   (format nil "run-~(~36R~)" (random (expt 2 96) (make-random-state t))))
 
-(defun make-wire-endpoint (run &key run-id authenticate (versions '(1))
+(defun make-wire-endpoint (run &key run-id authenticate credentials attach-rules
+                                 (versions '(1))
                                  (admission-rules (wire-admission-rules))
                                  (max-message-size *max-message-size*))
   "The run end of the wire for RUN.
@@ -101,23 +116,30 @@ across channels."))
 RUN-ID: a string that names this run to a view that returns; the default is unique.
 AUTHENTICATE: a function of the hello's plist. It returns a principal (kind name), a
 name (a person), T (accepted, the run's default principal) or NIL (refused, reason
-token). Without it the hello's own claim is taken: right in one process or on
-loopback, never on a network. VERSIONS: the majors it speaks. ADMISSION-RULES: see
-WIRE-ADMISSION-RULES. MAX-MESSAGE-SIZE: the characters an inbound message may have, NIL
-for any number; a longer one is malformed and is not decoded."
+token). CREDENTIALS: a CREDENTIAL-STORE. A hello with a token or a pairing code of it is
+accepted, for the principal its issuer gave it, and AUTHENTICATE is asked about any other.
+With neither the hello's own claim is taken: right in one process or on loopback, never on
+a network. ATTACH-RULES: a policy-protocol POLICY that forbids more than WIRE-ATTACH-POLICY.
+VERSIONS: the majors it speaks. ADMISSION-RULES: see WIRE-ADMISSION-RULES.
+MAX-MESSAGE-SIZE: the characters an inbound message may have, NIL for any number; a longer
+one is malformed and is not decoded."
   (check-type run-id (or null string))
+  (check-type credentials (or null credential-store))
+  (check-type attach-rules (or null policy-protocol:policy))
   (check-type max-message-size size-limit)
   (make-instance 'wire-endpoint :run run
                                 :run-id (or run-id (fresh-run-id))
                                 :authenticate authenticate
+                                :credentials credentials
+                                :attach-policy (attach-policy-with attach-rules)
                                 :versions versions
                                 :program (admission-program :run admission-rules)
                                 :max-message-size max-message-size))
 
 (defun wire-endpoint-authenticated-p (endpoint)
-  "True when ENDPOINT was made with :AUTHENTICATE, so that no hello is taken at its own
-word. A listener that others can reach asks this."
-  (and (endpoint-authenticate endpoint) t))
+  "True when ENDPOINT was made with :AUTHENTICATE or :CREDENTIALS, so that no hello is taken
+at its own word. A listener that others can reach asks this."
+  (and (or (endpoint-authenticate endpoint) (wire-endpoint-credentials endpoint)) t))
 
 (defun wire-accept (endpoint channel)
   "A new WIRE-CONNECTION on CHANNEL, in state :HANDSHAKE. Any thread. Give it to
@@ -238,21 +260,12 @@ was told of such a datum when it committed it; the peer that asks has no part in
   (setf (connection-closing connection) t)
   (when (connection-served connection) (flush connection)))
 
-(defparameter *refusals*
-  '((:version . "no version in common")
-    (:denied . "the run does not admit this view")
-    (:token . "not accepted")
-    (:ended . "the run has ended")
-    (:malformed . "no message")
-    (:not-attached . "say hello first"))
-  "The text of each reason of a refusal. None repeats what the peer sent.")
-
 (defun refuse (connection reason &key versions text)
-  "Answer with REFUSED and close CONNECTION."
+  "Answer with REFUSED and close CONNECTION, which has no credential then."
+  (setf (connection-credential connection) nil)
   (say connection
        (list :type :refused :reason reason :versions versions
-             :text (format nil "~A: ~A" (wire-name reason)
-                           (or text (cdr (assoc reason *refusals*)) "refused"))))
+             :text (format nil "~A: ~A" (wire-name reason) (or text (refusal-text reason)))))
   (finish connection))
 
 (defmethod turn-away ((connection wire-connection) reason message)
@@ -274,10 +287,27 @@ was told of such a datum when it committed it; the peer that asks has no part in
   "The plist of VIEW in RUN, or NIL."
   (find view (ui-protocol:ui-views run) :key (lambda (plist) (getf plist :id)) :test #'equal))
 
+(define-condition welcome-wanted (condition)
+  ((connection :initarg :connection :reader welcome-wanted-connection))
+  (:documentation "Signalled when the welcome on CONNECTION is written. No error. Restart
+USE-VALUE: the token to tell."))
+
+(defun paired-token (connection)
+  "The token the welcome on CONNECTION tells, or NIL when it answers no pairing.
+
+The run stands between the hello and its welcome: it calls GREET through the transport. So
+that the token lies in no slot meanwhile it stays with ATTACH-PAIRED, which is further up
+the stack, and is asked for from there."
+  (restart-case (progn (signal 'welcome-wanted :connection connection) nil)
+    (use-value (token)
+      :report "Tell this token in the welcome."
+      token)))
+
 (defun greet (transport run view)
   "Say WELCOME, once per channel, before anything else of VIEW."
   (when (shiftf (transport-greeting transport) nil)
-    (let ((connection (transport-connection transport)))
+    (let* ((connection (transport-connection transport))
+           (token (paired-token connection)))
       (setf (transport-view transport) view
             (connection-state connection) :attached)
       (say connection
@@ -287,7 +317,9 @@ was told of such a datum when it committed it; the peer that asks has no part in
                  :view view
                  :class (getf (attached-view run view) :class)
                  :commit (ui-protocol:ui-run-commit run)
-                 :root (ui-protocol:ui-view-root run view))))))
+                 :root (ui-protocol:ui-view-root run view)
+                 :credential token
+                 :expires (and token (credential-life (connection-credential connection))))))))
 
 (defun frame-keys (run ops)
   "(handle key) for each create of OPS, in order."
@@ -322,10 +354,61 @@ has no wire form leaves a gap the view sees."
     (forget transport)
     (when connection (finish connection))))
 
+(defun session-over (connection)
+  "Why the session on CONNECTION is over, as its peer is told, or NIL. A session lives as
+long as the credential it attached with; an end of 1.0 knows only :CLOSED."
+  (let ((credential (connection-credential connection)))
+    (when (and credential (eq (connection-state connection) :attached) (listening-p connection))
+      (let ((state (credential-state credential)))
+        (cond ((eq state :live) nil)
+              ((plusp (second (connection-version connection))) state)
+              (t :closed))))))
+
+(defun give-up (run view)
+  "UI thread, outside a commit: RUN gives VIEW up, if it still has it."
+  (when (and (ui-protocol:ui-run-live-p run) (attached-view run view))
+    (ui-protocol:ui-detach-view run view)))
+
+(defun end-dead-views (endpoint)
+  "UI thread, outside a commit: every view ENDPOINT attached with a credential that is dead by
+now is given up, also one that is away."
+  (let ((transports (bordeaux-threads:with-lock-held ((endpoint-lock endpoint))
+                      (loop for transport being the hash-values of (endpoint-transports endpoint)
+                            when (transport-credential transport) collect transport))))
+    ;; The clock of a store is a program's: it is asked without the lock.
+    (dolist (transport transports)
+      (unless (eq (credential-state (transport-credential transport)) :live)
+        (let ((connection (transport-connection transport)))
+          (part transport (or (and connection (session-over connection)) :closed))
+          (give-up (wire-endpoint-run endpoint) (transport-view transport)))))))
+
+(defun end-session (connection)
+  "UI thread, outside a commit: end the session on CONNECTION if it is over, and give up what
+a dead credential left at its endpoint. True when no message of CONNECTION is to be handled:
+the credential may also die between the two looks, and the second one ends the session."
+  (let ((reason (session-over connection)))
+    (when reason
+      (part (connection-transport connection) reason)
+      (give-up (connection-run connection) (wire-connection-view connection)))
+    (end-dead-views (connection-endpoint connection))
+    (not (listening-p connection))))
+
 (defmethod ui-protocol:transport-frame ((transport wire-transport) run view kind ops commit)
   (greet transport run view)
-  (hand-over transport run view kind ops commit)
-  (when (eq kind :end) (part transport :ended)))
+  ;; A view whose session is over stays with the run until its next step: see below.
+  (unless (transport-parting transport)
+    (let* ((connection (transport-connection transport))
+           (over (and connection (session-over connection))))
+      (cond (over
+             (part transport over)
+             ;; This is inside the run's commit, where no view can be given up.
+             (when (ui-protocol:ui-run-live-p run)
+               (ui-protocol:ui-run-enqueue-call
+                run (lambda ()
+                      (give-up run view)
+                      (end-dead-views (transport-endpoint transport))))))
+            (t (hand-over transport run view kind ops commit)
+               (when (eq kind :end) (part transport :ended)))))))
 
 (defmethod ui-protocol:transport-link ((transport wire-transport) run view link)
   (ecase link
@@ -335,12 +418,14 @@ has no wire form leaves a gap the view sees."
 
 ;;; ---- Hello ----
 
-(defun common-version (endpoint majors)
-  "The highest version both ends speak, (major minor), or NIL."
-  (let ((common (intersection majors (endpoint-versions endpoint))))
+(defun channel-version (endpoint hello)
+  "The version of the channel HELLO came on, (major minor), or NIL: the highest major both
+ends speak, and the lower of their minors. An end of 1.0 says no minor."
+  (let ((common (intersection (getf hello :versions) (endpoint-versions endpoint))))
     (when common
-      (let ((major (reduce #'max common)))
-        (or (find major (wire-versions) :key #'first) (list major 0))))))
+      (let* ((major (reduce #'max common))
+             (ours (find major (wire-versions) :key #'first)))
+        (list major (if ours (min (second ours) (getf hello :minor 0)) 0))))))
 
 (defun authenticated (endpoint hello)
   "The principal of HELLO, (kind name) or NIL for the run's default, and whether HELLO is
@@ -349,46 +434,134 @@ accepted, as two values."
          (answer (if authenticate
                      (funcall authenticate hello)
                      (getf hello :principal t))))
-    (values (cond ((eq answer t) nil)
-                  ((stringp answer) (list :person answer))
-                  (t answer))
-            (and answer t))))
+    (values (principal-of answer) (and answer t))))
+
+(defun judge (endpoint hello minor)
+  "What the credential of HELLO, on a channel of MINOR, is worth: the :CREDENTIAL fact of the
+attach rules, the principal the view acts for, the CREDENTIAL of the store it presented and
+the PAIRING-CODE it said, which is spent now. The code decides before the token, and the
+store before :AUTHENTICATE, which cannot rescue a dead credential."
+  (let* ((store (wire-endpoint-credentials endpoint))
+         (pairing (and store (plusp minor) (getf hello :pairing)))
+         (token (and store (not pairing) (getf hello :token)))
+         (credential (and token (find-credential store token))))
+    (cond (pairing
+           (let ((code (spend-code store pairing)))
+             (if code
+                 (values :accepted (code-principal code) nil code)
+                 :bad-code)))
+          (credential
+           (let ((state (credential-state credential)))
+             (if (eq state :live)
+                 (values :accepted (credential-principal credential) credential)
+                 state)))
+          ((and store (not (endpoint-authenticate endpoint))) :refused)
+          (t (multiple-value-bind (principal accepted-p) (authenticated endpoint hello)
+               (cond ((not accepted-p) :refused)
+                     ((endpoint-authenticate endpoint) (values :accepted principal))
+                     (t (values :open principal))))))))
+
+(defun attach-facts (run version minor credential view transport principal)
+  "The facts the attach rules read: see WIRE-ATTACH-POLICY."
+  (append (list (list :version (if version :common :none))
+                (list :minor minor)
+                (list :run (if (ui-protocol:ui-run-live-p run) :live :ended))
+                (list :view view))
+          (when credential (list (list :credential credential)))
+          (when (eq view :own)
+            (list (list :principal (if (owner-p transport run principal) :same :other))))))
 
 (defmethod handle-message ((connection wire-connection) (type (eql :hello)) message)
   (let* ((endpoint (connection-endpoint connection))
-         (version (common-version endpoint (getf message :versions))))
-    (multiple-value-bind (principal accepted-p)
-        (if version (authenticated endpoint message) (values nil nil))
-      (cond ((null version)
-             (refuse connection :version
-                     :versions (endpoint-versions endpoint)
-                     :text (format nil "this run speaks ~{~D~^, ~}" (endpoint-versions endpoint))))
-            ((not accepted-p) (refuse connection :token))
-            ((not (ui-protocol:ui-run-live-p (connection-run connection)))
-             (refuse connection :ended))
-            ;; Nobody is there to be answered any more. The view may be back on a newer
-            ;; channel already, and must not lose it to this one.
-            ((not (channel-open-p (connection-channel connection))) (lost connection))
-            ;; The run names its own display so, though UI-VIEWS does not list it. A peer
-            ;; with that id would read and write the display's restoration record.
-            ((eq (getf message :view) :display)
-             (refuse connection :denied :text "the view is not one of this wire"))
-            (t (setf (connection-version connection) version)
-               (admit connection message principal))))))
+         (majors (endpoint-versions endpoint))
+         (version (channel-version endpoint message))
+         (minor (if version (second version) 0)))
+    (multiple-value-bind (fact principal credential code)
+        (and version (judge endpoint message minor))
+      ;; Nobody is there to be answered any more. The view may be back on a newer channel
+      ;; already, and must not lose it to this one.
+      (if (not (channel-open-p (connection-channel connection)))
+          (lost connection)
+          (multiple-value-bind (view transport id any-id-p) (view-asked-for endpoint message credential)
+            (multiple-value-bind (act reason text)
+                (attach-verdict (endpoint-attach-policy endpoint)
+                                (attach-facts (connection-run connection) version minor fact
+                                              view transport principal))
+              (flet ((attach ()
+                       (if (eq act :return)
+                           (bring-back connection transport message)
+                           (attach-new connection message principal id any-id-p))))
+                (cond ((eq act :refuse)
+                       (refuse connection reason
+                               :versions (and (eq reason :version) majors)
+                               :text (if version
+                                         text
+                                         (format nil "this run speaks ~{~D~^, ~}" majors))))
+                      (t (setf (connection-version connection) version
+                               (connection-credential connection) credential)
+                         (if code
+                             (attach-paired connection code #'attach)
+                             (attach)))))))))))
 
-(defun admit (connection hello principal)
-  "Attach the view of an accepted HELLO, or bring it back."
-  (let* ((endpoint (connection-endpoint connection))
-         (run (wire-endpoint-run endpoint))
+(defun view-asked-for (endpoint hello credential)
+  "What the view of HELLO, which presented CREDENTIAL or none, is to ENDPOINT: the :VIEW fact of
+the attach rules, and what is needed to act on it: the transport of an :OWN one; for a :NEW one
+the id to ask for, or NIL, and whether another id will do when the run gave that one up."
+  (let* ((run (wire-endpoint-run endpoint))
          (id (getf hello :view))
          (this-run-p (member (getf hello :run) (list nil (wire-endpoint-run-id endpoint))
                              :test #'equal))
          (known-p (and id (attached-view run id)))
          (transport (and this-run-p known-p (view-transport endpoint id))))
-    (cond (transport (bring-back connection transport hello principal))
-          ((not known-p) (attach-new connection hello principal id (not this-run-p)))
-          (this-run-p (refuse connection :denied :text "the view is not one of this wire"))
-          (t (attach-new connection hello principal nil nil)))))
+    (cond ((eq id :display) :display)
+          (transport (if (member (transport-credential transport) (list nil credential))
+                         (values :own transport)
+                         :anothers))
+          ((not known-p) (values :new nil id (not this-run-p)))
+          (this-run-p :foreign)
+          (t (values :new nil nil nil)))))
+
+(defun paired-credential (connection code)
+  "The token and the credential of a view that said CODE, a PAIRING-CODE. When the random
+source fails the hello is refused, and NIL is returned: the run was not asked yet, so nothing
+is attached and nothing is in the store. The code stays spent."
+  (let ((issued-p nil))
+    (unwind-protect
+         (handler-case
+             (multiple-value-prog1
+                 (issue-credential (wire-endpoint-credentials (connection-endpoint connection))
+                                   (code-name code)
+                                   :principal (code-principal code) :life (code-life code))
+               (setf issued-p t))
+           ((or wire-credential-error secrets-protocol:secrets-error) () nil))
+      (unless issued-p (refuse connection :denied)))))
+
+(defun attach-paired (connection code attach)
+  "Call ATTACH, which attaches the view of CONNECTION or refuses it, with the credential that
+a view which said CODE is given. Its token goes to the welcome (see PAIRED-TOKEN) and nowhere
+else. The credential stays only when a welcome told the token and the hello was not refused
+after it. Whatever else happens, the store has no such credential, and it is dead."
+  (multiple-value-bind (token credential) (paired-credential connection code)
+    (when credential
+      (setf (connection-credential connection) credential)
+      (let ((told-p nil)
+            (welcomed-p nil))
+        (unwind-protect
+             (progn
+               (handler-bind ((welcome-wanted
+                                (lambda (condition)
+                                  ;; A program may pump another connection meanwhile.
+                                  (when (eq (welcome-wanted-connection condition) connection)
+                                    (setf told-p t)
+                                    (use-value token condition)))))
+                 (funcall attach))
+               ;; A welcome that could not be written left by a condition. REFUSE takes the
+               ;; credential away.
+               (setf welcomed-p (and told-p
+                                     (eq (connection-credential connection) credential))))
+          (unless welcomed-p
+            (drop-credential (wire-endpoint-credentials (connection-endpoint connection))
+                             credential)))))))
 
 (defun take-channel (connection transport hello)
   "TRANSPORT speaks over CONNECTION from now on."
@@ -405,18 +578,22 @@ accepted, as two values."
         (transport-greeting transport) nil))
 
 (defun say-restoration (connection)
-  "Send the record the run holds for the view of CONNECTION, when it holds one."
-  (let ((entries (ui-protocol:ui-restoration (connection-run connection)
-                                             (wire-connection-view connection))))
-    (when entries (say connection (list :type :restoration :entries entries)))))
+  "Send the record the run holds for the view of CONNECTION, when it holds one and the
+session is not over already."
+  (when (and (listening-p connection) (not (session-over connection)))
+    (let ((entries (ui-protocol:ui-restoration (connection-run connection)
+                                               (wire-connection-view connection))))
+      (when entries (say connection (list :type :restoration :entries entries))))))
 
 (defun attach-new (connection hello principal id any-id-p)
   "A new view. ID: the one it asks for, or NIL. ANY-ID-P: another one will do when the run
 gave ID up."
   (let* ((endpoint (connection-endpoint connection))
          (run (wire-endpoint-run endpoint))
-         (transport (make-instance 'wire-transport :endpoint endpoint
-                                                   :claimed (and principal t))))
+         (transport (make-instance 'wire-transport
+                                   :endpoint endpoint
+                                   :claimed (and principal t)
+                                   :credential (connection-credential connection))))
     (take-channel connection transport hello)
     (flet ((deny (reason &optional text)
              (leave-channel connection transport)
@@ -435,7 +612,7 @@ gave ID up."
         (ui-protocol:ui-unknown-view ()
           (if any-id-p
               (progn (leave-channel connection transport)
-                     (attach-new connection hello principal nil nil))
+                (attach-new connection hello principal nil nil))
               (deny :denied "the run gave the view up, and its id is not used again")))
         ;; An id, a root or a principal that is none.
         (type-error () (deny :malformed "the hello asks for a view that cannot be"))))))
@@ -446,26 +623,24 @@ gave ID up."
       (equal principal (ui-protocol:ui-view-principal run (transport-view transport)))
       (and (null principal) (not (transport-claimed transport)))))
 
-(defun bring-back (connection transport hello principal)
+(defun bring-back (connection transport hello)
   "The view of TRANSPORT returns on CONNECTION; a channel it still has is closed."
   (let ((run (connection-run connection))
-        (view (transport-view transport)))
-    (if (not (owner-p transport run principal))
-        (refuse connection :denied :text "the view belongs to another principal")
-        (let ((old (transport-connection transport))
-              (commit (or (getf hello :commit)
-                          (transport-acked-commit transport)
-                          (transport-handed transport))))
-          (when old (shut old))
-          (when (eq (ui-protocol:ui-view-link run view) :connected)
-            (ui-protocol:ui-view-away run view))
-          (take-channel connection transport hello)
-          (setf (transport-handed transport) commit)
-          (handler-case (progn (ui-protocol:ui-view-back run view :commit commit)
-                               (say-restoration connection))
-            (ui-protocol:ui-view-denied ()
-              (leave-channel connection transport)
-              (refuse connection :denied)))))))
+        (view (transport-view transport))
+        (old (transport-connection transport))
+        (commit (or (getf hello :commit)
+                    (transport-acked-commit transport)
+                    (transport-handed transport))))
+    (when old (shut old))
+    (when (eq (ui-protocol:ui-view-link run view) :connected)
+      (ui-protocol:ui-view-away run view))
+    (take-channel connection transport hello)
+    (setf (transport-handed transport) commit)
+    (handler-case (progn (ui-protocol:ui-view-back run view :commit commit)
+                    (say-restoration connection))
+      (ui-protocol:ui-view-denied ()
+        (leave-channel connection transport)
+        (refuse connection :denied)))))
 
 ;;; ---- The other messages ----
 
@@ -575,7 +750,8 @@ is left out: NIL would say that the value is NIL."
   (when (listening-p connection)
     (if (eq text :eof)
         (lost connection)
-        (progn (let ((*answering* t)) (handle-text connection text))
+        (progn (unless (end-session connection)
+                 (let ((*answering* t)) (handle-text connection text)))
           (flush connection)))))
 
 (defun drain (connection)
@@ -596,6 +772,7 @@ is left out: NIL would say that the value is NIL."
 (defun wire-pump (connection)
   "UI thread. Send what CONNECTION has to say, handle every message that is there, send
 the answers. Returns the number of messages handled. Nothing a peer sends signals."
+  (end-session connection)
   (flush connection)
   (let ((count (drain connection)))
     (refuse-orphan connection)
@@ -605,12 +782,12 @@ the answers. Returns the number of messages handled. Nothing a peer sends signal
         (+ count (drain connection))
         count)))
 
-(defun give-to-run (connection text)
-  "Have the run handle TEXT, or :EOF, on its own thread. False when the run is over. The
+(defun give-to-run (connection function)
+  "Have the run of CONNECTION call FUNCTION on its own thread. False when the run is over. The
 value of UI-RUN-ENQUEUE-CALL does not tell: it is NIL on a live run too."
   (let ((run (connection-run connection)))
     (when (ui-protocol:ui-run-live-p run)
-      (ui-protocol:ui-run-enqueue-call run (lambda () (take-text connection text)))
+      (ui-protocol:ui-run-enqueue-call run function)
       t)))
 
 (defun await-close (connection)
@@ -622,11 +799,16 @@ with the call still in its queue."
 
 (defun serve (connection)
   "The reader thread of CONNECTION. While the run lives its thread alone closes the
-connection; afterwards nobody else uses it, and this thread does."
+connection; afterwards nobody else uses it, and this thread does. Four times a second it
+looks whether the session is over: a peer that says nothing would not make anybody ask."
   (loop until (eq (connection-state connection) :closed)
         do (let ((text (hear (connection-channel connection) 1/4)))
-             (cond ((null text) (refuse-orphan connection))
-                   ((give-to-run connection text)
+             (cond ((null text)
+                    (if (and (session-over connection)
+                             (give-to-run connection (lambda () (end-session connection))))
+                        (await-close connection)
+                        (refuse-orphan connection)))
+                   ((give-to-run connection (lambda () (take-text connection text)))
                     (when (eq text :eof) (await-close connection)))
                    ((eq text :eof) (shut connection))
                    (t (refuse-orphan connection))))))

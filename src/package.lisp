@@ -33,4 +33,13 @@ Contract: cl-stack docs/capabilities/ui.md, section UW contract.")
    #:wire-encode-error #:wire-error-datum
    #:wire-decode-error #:wire-error-source
    #:wire-channel-closed #:wire-error-channel
-   #:wire-refused #:wire-error-versions #:wire-endpoint-authenticated-p))
+   #:wire-refused #:wire-error-versions #:wire-endpoint-authenticated-p
+   ;; pairing and credentials (0.3.0, wire 1.1; cl-stack ui.md, "ui-wire pairing and
+   ;; credentials contract")
+   #:credential-store #:make-credential-store
+   #:credential #:issue-credential #:list-credentials #:revoke-credential
+   #:credential-id #:credential-name #:credential-principal
+   #:credential-issued #:credential-expires #:credential-revoked-p #:credential-state
+   #:issue-pairing-code #:pairing-code-live-p #:revoke-pairing-code #:pairing-url
+   #:wire-credential-error
+   #:wire-attach-policy #:wire-endpoint-credentials #:wire-connection-credential))

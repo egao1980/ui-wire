@@ -5,6 +5,8 @@
                     (#:ui #:ui-protocol) (#:hl #:stack-ui-headless)
                     (#:gallery #:stack-ui-gallery)
                     (#:json #:json-protocol) (#:logic #:logic-protocol)
+                    (#:policy #:policy-protocol) (#:secrets #:secrets-protocol)
+                    (#:crypto #:crypto-protocol) (#:enc #:encoding-protocol)
                     (#:bt #:bordeaux-threads)))
 
 (in-package #:ui-wire/tests)
