@@ -4,11 +4,11 @@ The versioned wire between a [ui-protocol](https://github.com/egao1980/ui-protoc
 
 Contract: [ui.md, UW contract](https://github.com/egao1980/cl-stack/blob/main/docs/capabilities/ui.md#uw-contract).
 
-**Status:** 0.2.0, wire version 1.0: both ends, the channels (memory, streams, WebSocket) and the conformance suite are built and pass their tests. Nothing is published yet.
+**Status:** 0.3.0. The run end speaks wire version 1.1 (credentials and pairing) and serves ends of 1.0; the view end speaks 1.0. The channels (memory, streams, WebSocket) and the conformance suite, whose scripts are those of 1.0, are built and pass their tests.
 
 ## What the wire is
 
-A run and a view exchange whole messages over a channel. Each message is one JSON object with a `type`. The wire is version 1.0. It carries what ui-protocol 0.7.0 gives a transport and takes from a view: frames, events and their results, link changes, restoration records and view facts.
+A run and a view exchange whole messages over a channel. Each message is one JSON object with a `type`. The wire is version 1.1. It carries what ui-protocol 0.7.0 gives a transport and takes from a view: frames, events and their results, link changes, restoration records and view facts.
 
 | Type | Direction | Carries |
 |------|-----------|---------|
@@ -69,12 +69,89 @@ A run behind an endpoint, and a view that knows it only through a channel:
 (stack-ui:ui-stop *run*)
 ```
 
-- **The run end.** `wire-pump` belongs on the UI thread. A run with a loop uses `wire-serve` instead: one reader thread per connection that hands every message to the run; a channel that drops leaves the view away. An endpoint that faces a network needs `:authenticate`, a function of the hello that returns a principal, a name, `T` or NIL. Without it every claim is believed.
+- **The run end.** `wire-pump` belongs on the UI thread. A run with a loop uses `wire-serve` instead: one reader thread per connection that hands every message to the run; a channel that drops leaves the view away. An endpoint that faces a network needs `:credentials` (below) or `:authenticate`, a function of the hello that returns a principal, a name, `T` or NIL. With neither every claim is believed.
 - **Channels.** `make-memory-channel-pair` (one image) and `make-stream-channel` (JSON Lines over two character streams, which it closes). Another transport is a subclass of `wire-channel` with methods on `channel-send`, `channel-receive`, `channel-close` and `channel-open-p`. `channel-send` runs on the UI thread: a channel that can block has to buffer.
 - **Bounds.** `make-wire-endpoint` and `make-wire-view` take `:max-message-size`, the characters of one inbound message, and `make-stream-channel` takes `:max-line-length`. Both default to 1048576; `NIL` is no bound. A longer message or line is malformed: refused in the handshake, answered with `error malformed` afterwards. It is not decoded, and the rest of a long line is not kept. A `$int` of more than 4300 characters is malformed too (`json-protocol:*json-max-number-length*` when that is set).
 - **A value with no wire form** is the program's error, signalled where the run commits. A peer that asks for the same value later (an attach, a return, `resync`) gets the frame with `null` in its place, and a refusal leaves `current` out.
 - **Admission.** What an end does with a message in a state is a logic-protocol rule set. `(wire-admission-rules)` returns it and `:admission-rules` takes it with your own rules added; `(wire-admission-table)` shows it resolved.
-- **Conditions.** All are `wire-error`s: `wire-encode-error` (`use-value`: another datum), `wire-decode-error` (`use-value` for an unknown symbol), `wire-channel-closed`, and at the view end `wire-refused` (`continue`, or `use-value` with other versions). At the run end nothing a peer sends is signalled: it is answered.
+- **Conditions.** All are `wire-error`s: `wire-encode-error` (`use-value`: another datum), `wire-decode-error` (`use-value` for an unknown symbol), `wire-channel-closed`, `wire-credential-error` (`continue` for an unknown credential, `use-value` for what is no code), and at the view end `wire-refused` (`continue`, or `use-value` with other versions). At the run end nothing a peer sends is signalled: it is answered.
+
+## Credentials and pairing (0.3.0, wire 1.1)
+
+A **credential store** lets a run decide who may attach. It issues tokens, each with a name, a principal, an expiry and a revoked flag, and keeps only their SHA-256 digests. Contract: [ui.md, pairing and credentials](https://github.com/egao1980/cl-stack/blob/main/docs/capabilities/ui.md#ui-wire-pairing-and-credentials-contract-ui-wire-030-wire-11).
+
+```lisp
+(defvar *store* (ui-wire:make-credential-store))
+(setf *endpoint* (ui-wire:make-wire-endpoint *run* :credentials *store*))
+```
+
+An endpoint with a store never takes a hello's own `principal`, so a listener off loopback accepts it as it accepts one with `:authenticate`.
+
+**A preshared token.** Issue it before the view starts:
+
+```lisp
+(ui-wire:issue-credential *store* "laptop" :principal '(:person "Ada"))
+;; => the token, 64 characters of hex; #<CREDENTIAL 1 "laptop" live>
+```
+
+- The token is told once: the store cannot tell it again. The view sends it as `token` in its `hello`.
+- Where it may go: the stdin of a child process, a file only its user can read, the memory of a page. Not a command line, an environment variable, a URL or a log, which others can read.
+- It lives thirty days, or the seconds of `:life`; `:life nil` is no end. `:principal` is `(kind name)`, a person's name, or NIL for the run's default.
+- `(revoke-credential *store* credential-or-id)` ends it, `list-credentials` lists all, and `credential-state` is `:live`, `:expired` or `:revoked`.
+- A session lives as long as the credential it attached with. When that is revoked or expires, the view is told `link detached`, its channel is closed and the run gives it up: at the next pump, message or frame of that connection.
+
+**A pairing.** The run shows a short code, the person types it into the view, and the view is given a token of its own:
+
+```lisp
+(ui-wire:issue-pairing-code *store* "phone" :principal '(:person "Ada"))
+;; => "K7QX-2M9D" and the time it dies
+```
+
+The code lives 120 seconds, works once and dies at the fifth failed try. A store has one live code: a new one takes the place of the old, `revoke-pairing-code` takes it back. The view sends it as it was typed (case, spaces and hyphens do not count, `O` is `0`, `I` and `L` are `1`), with `minor` to say that it speaks 1.1. The welcome carries the token, and the seconds it lives:
+
+```json
+{"type":"hello","versions":[1],"minor":1,"pairing":"K7QX-2M9D"}
+{"type":"welcome","version":[1,1],"run":"run-1","view":1,"class":"full","commit":1,"credential":"9f2c…(64 hex)","expires":2592000}
+{"type":"hello","versions":[1],"view":1,"run":"run-1","token":"9f2c…(64 hex)","minor":1}
+{"type":"welcome","version":[1,1],"run":"run-1","view":1,"class":"full","commit":4}
+{"type":"refused","reason":"pairing","text":"pairing: the code is not accepted"}
+{"type":"refused","reason":"expired","text":"expired: the credential has expired"}
+{"type":"refused","reason":"revoked","text":"revoked: the credential is revoked"}
+{"type":"refused","reason":"token","text":"token: not accepted"}
+{"type":"link","link":"detached","reason":"revoked"}
+{"type":"link","link":"detached","reason":"expired"}
+```
+
+- Every code that fails is answered with the one `pairing` line, whether it was wrong, old or used.
+- A code is spent by the hello that says it, also when that hello is then refused. In that case no credential stays in the store.
+- When the random source fails during a pairing, the pairing fails closed: the view is refused with `denied`, nothing is attached, no credential is in the store and the code stays spent. The program sees the refusal only: `wire-pump` does not signal the `secrets-error`. (The contract does not say what happens here; this is this library's reading.)
+
+**`pairing-url`.** `(ui-wire:pairing-url "http://127.0.0.1:8080/" code)` returns `http://127.0.0.1:8080/#pairing=K7QX-2M9D`, to open or to show as a QR code. A fragment is not sent to a server. Only a code may go there: anything else, which every token is, signals `wire-credential-error` (reason `:not-a-code`, restart `use-value`).
+
+**An end of 1.0** sees nothing of this. The welcome is `[1,0]` to a hello without `minor`, with no new key; its `pairing` is not looked at; an expired or revoked token is refused with `token`; a session that ends with its credential is told `closed`.
+
+**With `:authenticate`.** The function is asked only about a hello the store does not decide: not about a code, nor about a token the store knows, dead or live.
+
+**The attach rules.** What a hello gets is decided by a policy-protocol policy, `(ui-wire:wire-attach-policy)`. Its documentation lists the facts it reads. `:attach-rules` lays a policy of your own on it, which can only forbid more:
+
+```lisp
+(ui-wire:make-wire-endpoint
+ *run* :credentials *store*
+ :attach-rules (policy-protocol:parse-policy
+                '(policy-protocol:defpolicy house ()
+                  (:forbid :id "full-house" :when (:view :new) :feedback "no new views today"))))
+;; a new view is told: refused, reason denied, "denied: no new views today"
+```
+
+The id of a rule that is a reason of the wire (`ended`, `token`, …) becomes the reason of the refusal; any other id is told as `denied`.
+
+**Limits.**
+
+- The wire has no channel binding: who can read a `hello` has its token. Off loopback use TLS.
+- The store is in memory: credentials do not outlive the image.
+- A paired credential is not renewed. When it expires, pair again.
+- Anyone who can dial can use up the five tries of a code. That denies a pairing and grants none.
+- `wire-view` is an end of 1.0: it can present a token, it cannot pair. No view end speaks 1.1 yet.
 
 ## Over a WebSocket (`ui-wire/ws`)
 
@@ -96,7 +173,7 @@ The system `ui-wire/ws` (package `ui-wire.ws`) carries the wire over a WebSocket
 - **The dial.** `wire-dial` offers the subprotocol `ui-wire.1` and returns a `ws-channel`. No answer, a refusal or a server that does not select the subprotocol signals `wire-dial-error` (a `wire-error`, with `wire-dial-error-url` and `wire-dial-error-cause`). It dials once: to come back, dial again and give the view the new channel.
 - **The listener.** `make-wire-listener` takes `:host` (`"127.0.0.1"`), `:port` (0, a free one) and `:path` (`"/ws"`). Each accepted socket becomes a `wire-connection`, and `:on-accept` is called with it before the handshake is answered, so it has to return soon. When it signals, that socket is closed, its client gets a 500 and the listener serves on. The default is `wire-serve`, for a run with a loop. For a run stepped by hand, pass a function that keeps the connection, and `wire-pump` it. A stopped listener can be started again; with port 0 it gets another free port. `with-wire-listener` starts and stops one around a body.
 - **Hosts.** `:hosts` is every name the listener is reached by: strings such as `"shell.example"` or `"::1"`, without port, brackets or trailing dot, compared without case, or `:any`. A request for the wire path whose `Host` names another host is refused with 403, whatever its origin: that is what a page does whose name was rebound to this machine (DNS rebinding). A request without `Host` is judged by its origin alone. The default is `127.0.0.1`, `localhost`, `::1` and `:host` when `:host` is loopback, and otherwise `:host`. A wildcard address (`0.0.0.0`, `::`) is no name: a listener bound to one refuses every request that names a host until you give it `:hosts`. A list you give is the whole list. `wire-listener-hosts` reads it.
-- **Off loopback** the endpoint has to authenticate. Without `:authenticate`, `make-wire-listener` signals `wire-listener-open` when `:host` or one of `:hosts` is anything but `localhost`, `127.x.x.x` or `::1`, or when `:hosts` is `:any`; `wire-listener-open-hosts` says which. The restart `continue` makes the listener anyway. The token travels in `hello`, not in a header or the URL.
+- **Off loopback** the endpoint has to authenticate. Without `:authenticate` or `:credentials`, `make-wire-listener` signals `wire-listener-open` when `:host` or one of `:hosts` is anything but `localhost`, `127.x.x.x` or `::1`, or when `:hosts` is `:any`; `wire-listener-open-hosts` says which. The restart `continue` makes the listener anyway. The token travels in `hello`, not in a header or the URL.
 - **Origins.** Any page open in a browser can dial a listener on loopback, so the listener looks at `Origin`. It admits a request without one (not a browser), the page's own origin (`http://` or `https://` plus the request's `Host`, when that is one of the hosts above), and the origins in `:origins`, a list of strings such as `"https://shell.example"` or `:any`. Every other origin gets a 403, `null` and a repeated `Origin` included. The 403 names the rule; the rules are a policy-protocol policy.
 - **Wrong arguments.** An origin is `scheme://host` or `scheme://host:port`, with no path, query or slash at the end. `:path` begins with `/`. Anything else could never match, so it is a `type-error` with the restart `store-value`.
 - **Other paths: `:app`.** A plain request for the wire path is answered 426, and a client that offers only other subprotocols 400. Every other path goes to `:app`, a Clack app; without one the answer is 404. The listener does not check `Host` for `:app`: an app beside a loopback listener should do that itself, or a rebound page can read what it serves.
