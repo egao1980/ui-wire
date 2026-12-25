@@ -27,3 +27,38 @@
         (ok (equal (answers run endpoint :token token) (refusal reason-1.0)) "no minor")
         (ok (equal (answers run endpoint :token token :minor 0) (refusal reason-1.0)) "minor 0")
         (ok (equal (answers run endpoint :token token :minor 1) (refusal reason-1.1)) "minor 1")))))
+
+;;; ---- F2: a served session that is silent ----
+
+(deftest-parametrize a-silent-served-session-ends-with-its-credential
+    ((minor how reason) :ids ("revoked" "expired" "revoked-1.0" "expired-1.0")
+     (1 :revoke :revoked)
+     (1 :expire :expired)
+     (0 :revoke :closed)
+     (0 :expire :closed))
+  ;; Nothing is said by the peer and nothing is committed by the run after the attach.
+  (multiple-value-bind (store advance) (clocked-store)
+    (multiple-value-bind (token credential) (wire:issue-credential store "laptop" :life 60)
+      (let ((before (reader-threads)))
+        (with-store-run (run endpoint store)
+          (multiple-value-bind (connection peer) (dial endpoint)
+            (flet ((state () (wire:wire-connection-state connection)))
+              (wire:wire-serve connection)
+              (say peer (list :type :hello :versions '(1) :minor minor :token token))
+              (ok (wait-until (lambda () (eq (state) :attached)) :run run))
+              (wait-until (constantly nil) :run run :seconds 1)
+              (ok (eq (state) :attached) "a live credential's session goes on")
+              (hear-all peer)
+              (bt:make-thread (lambda ()
+                                (ecase how
+                                  (:revoke (wire:revoke-credential store credential))
+                                  (:expire (funcall advance 60))))
+                              :name "ui-wire test: another thread")
+              (ok (wait-until (lambda () (eq (state) :closed)) :run run :seconds 5) "closed")
+              (ok (equal (hear-all peer) (list (list :type :link :link :detached :reason reason))))
+              (ok (eq (hear peer) :eof))
+              (ok (wait-until (lambda () (null (ui:ui-views run))) :run run :seconds 5)
+                  "the run gave the view up")
+              (ok (wait-until (lambda () (null (set-difference (reader-threads) before)))
+                              :run run :seconds 5)
+                  "the reader is gone"))))))))
