@@ -302,7 +302,7 @@ be there."
                     (subseq url start (position-if (lambda (char) (find char "/?")) url
                                                    :start start)))))
     (and scheme
-         (string/= host "")
+         (plusp (or (position #\: host) (length host)))
          (not (find #\@ host))
          (every (lambda (char) (and (graphic-char-p char) (not (find char " \\")))) url))))
 

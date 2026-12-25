@@ -384,13 +384,14 @@ now is given up, also one that is away."
 
 (defun end-session (connection)
   "UI thread, outside a commit: end the session on CONNECTION if it is over, and give up what
-a dead credential left at its endpoint. True when the session was over."
+a dead credential left at its endpoint. True when no message of CONNECTION is to be handled:
+the credential may also die between the two looks, and the second one ends the session."
   (let ((reason (session-over connection)))
     (when reason
       (part (connection-transport connection) reason)
       (give-up (connection-run connection) (wire-connection-view connection)))
     (end-dead-views (connection-endpoint connection))
-    (and reason t)))
+    (not (listening-p connection))))
 
 (defmethod ui-protocol:transport-frame ((transport wire-transport) run view kind ops commit)
   (greet transport run view)

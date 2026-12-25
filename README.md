@@ -131,7 +131,7 @@ The code lives 120 seconds, works once and dies at the fifth failed try. A store
 
 **An end of 1.0** sees nothing of this. The welcome is `[1,0]` to a hello without `minor`, with no new key; its `pairing` is not looked at; an expired or revoked token is refused with `token`; a session that ends with its credential is told `closed`.
 
-**With `:authenticate`.** The function is asked only about a hello the store does not decide: not about a code, nor about a token the store knows, dead or live.
+**With `:authenticate`.** The function is asked only about a hello the store does not decide: not about a code, nor about a token the store knows, dead or live. A view the function admitted is known by its principal only, so give your codes and credentials a `:principal`: one with none has the run's default, and so may take over a view the function admitted as the default.
 
 **The attach rules.** What a hello gets is decided by a policy-protocol policy, `(ui-wire:wire-attach-policy)`. Its documentation lists the facts it reads. `:attach-rules` lays a policy of your own on it, which can only forbid more:
 
