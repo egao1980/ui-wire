@@ -438,3 +438,60 @@ expires right after the clock of its store was read READINGS times."
       (ok (equal (wire:pairing-url base "K7QX-2M9D")
                  (concatenate 'string base "#pairing=K7QX-2M9D"))
           base))))
+
+(deftest a-host-is-a-name-not-only-a-port
+  (dolist (base '("http://:80/" "https://:443"))
+    (ok (eq (reason-of (lambda () (wire:pairing-url base "K7QX-2M9D"))) :url) base)))
+
+;;; ---- The review of the fixes ----
+
+(defun pumped-as-it-dies (message readings)
+  "A view says MESSAGE, and its credential expires while the message is pumped, right after the
+clock of the store was read READINGS times. What the pump returned or signalled, and the types
+the view hears."
+  (let* ((now 3000000000)
+         (left nil)
+         (store (wire:make-credential-store
+                 :clock (lambda ()
+                          (prog1 now
+                            (when (and left (zerop (decf left))) (incf now 60))))))
+         (token (wire:issue-credential store "laptop" :life 60)))
+    (with-store-run (run endpoint store)
+      (multiple-value-bind (connection peer) (attach run endpoint :token token :minor 1)
+        (hear-all peer)
+        (say peer message)
+        (setf left readings)
+        (let ((pumped (handler-case (wire:wire-pump connection)
+                        (error (condition) (type-of condition)))))
+          (turn run connection)
+          (values pumped (types (hear-all peer))))))))
+
+(deftest a-message-is-not-handled-once-its-session-is-over
+  (dolist (type '(:resync :bye :ping))
+    (testing (string-downcase type)
+      (loop for readings from 1 to 12
+            do (multiple-value-bind (pumped types)
+                   (pumped-as-it-dies (list :type type) readings)
+                 (ok (integerp pumped) (format nil "~D readings: nothing signals" readings))
+                 (ok (null (rest (member :link types)))
+                     (format nil "~D readings: nothing after the link" readings)))))))
+
+(deftest another-connections-pump-tells-each-end-its-own-reason
+  (let ((store (clocked-store)))
+    (multiple-value-bind (token credential) (wire:issue-credential store "laptop")
+      (let ((phone (wire:issue-credential store "phone")))
+        (with-store-run (run endpoint store)
+          (multiple-value-bind (new new-peer) (attach run endpoint :token token :minor 1)
+            (multiple-value-bind (old old-peer) (attach run endpoint :token token)
+              (multiple-value-bind (other other-peer) (attach run endpoint :token phone :minor 1)
+                (wire:revoke-credential store credential)
+                (wire:wire-pump other)
+                (ok (equal (view-ids run) (list (wire:wire-connection-view other)))
+                    "the two views are given up, the phone's is not")
+                (turn run new old other)
+                (ok (equal (hear-all new-peer)
+                           '((:type :link :link :detached :reason :revoked))))
+                (ok (equal (hear-all old-peer)
+                           '((:type :link :link :detached :reason :closed))))
+                (ok (null (hear-all other-peer)))
+                (ok (eq (wire:wire-connection-state other) :attached))))))))))
