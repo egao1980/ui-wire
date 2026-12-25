@@ -1,15 +1,21 @@
 {
   "wire": "ui-wire",
-  "version": [1, 0],
-  "about": "The wire between a ui-protocol run and a view outside its image, version 1.0. messages: the table of message types, each key in the order it is written. reserved: types a later minor may add; a 1.0 end answers them with error unknown-message. admission: [end, state, message, action, reason]: what an end does with an inbound message of a type (or unknown, or malformed text) in a state. reasons: the reason names 1.0 uses; a later minor may add more.",
+  "version": [1, 1],
+  "about": "The wire between a ui-protocol run and a view outside its image, version 1.1. messages: the table of message types, each key in the order it is written. reserved: types a later minor may add; a 1.0 end answers them with error unknown-message. admission: [end, state, message, action, reason]: what an end does with an inbound message of a type (or unknown, or malformed text) in a state. reasons: the reason names 1.0 uses; a later minor may add more. minors: what each minor after 1.0 added: the keys of each message type and the reason names. A run sends them only on a channel whose hello says that minor (hello minor).",
+  "minors": {
+    "1": {
+      "keys": {"hello": ["minor", "pairing"], "welcome": ["credential", "expires"]},
+      "reasons": {"refused": ["pairing", "expired", "revoked"], "link": ["expired", "revoked"]}
+    }
+  },
   "messages": [
-    {"type": "hello", "direction": "to-run", "required": ["versions"], "optional": ["view", "class", "root", "principal", "commit", "run", "token", "capabilities"]},
+    {"type": "hello", "direction": "to-run", "required": ["versions"], "optional": ["view", "class", "root", "principal", "commit", "run", "token", "capabilities", "minor", "pairing"]},
     {"type": "events", "direction": "to-run", "required": ["events"], "optional": []},
     {"type": "ack", "direction": "to-run", "required": [], "optional": ["commit", "results"]},
     {"type": "resync", "direction": "to-run", "required": [], "optional": ["commit"]},
     {"type": "facts", "direction": "to-run", "required": ["facts"], "optional": []},
     {"type": "bye", "direction": "to-run", "required": [], "optional": []},
-    {"type": "welcome", "direction": "to-view", "required": ["version", "run", "view", "class", "commit"], "optional": ["root"]},
+    {"type": "welcome", "direction": "to-view", "required": ["version", "run", "view", "class", "commit"], "optional": ["root", "credential", "expires"]},
     {"type": "refused", "direction": "to-view", "required": ["reason"], "optional": ["versions", "text"]},
     {"type": "frame", "direction": "to-view", "required": ["kind", "commit", "ops", "seen"], "optional": ["from", "keys", "rules"]},
     {"type": "results", "direction": "to-view", "required": ["results"], "optional": []},

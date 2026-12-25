@@ -1,15 +1,23 @@
 (defsystem "ui-wire"
-  :version "0.2.0"
-  :description "The versioned wire between a ui-protocol run and a view that is not Lisp or not in the same image: messages, their JSON encoding, at-most-once events with acknowledgements, resync, and a conformance suite for both ends (slice UW)"
+  :version "0.3.0"
+  :description "The versioned wire between a ui-protocol run and a view that is not Lisp or not in the same image: messages, their JSON encoding, at-most-once events with acknowledgements, resync, credentials and pairing, and a conformance suite for both ends (slice UW)"
   :author "Nikolai Matiushev"
   :license "MIT"
   :depends-on ((:version "ui-protocol" "0.7.0")
                (:version "json-protocol" "0.17.0")
                (:version "logic-protocol" "0.8.1")
                (:version "logic-backend-datalog" "0.8.1")
+               ;; 0.3.0: the attach rules, the random source and the constant-time
+               ;; comparison, the digest, hex and UTF-8.
+               (:version "policy-protocol" "0.8.1")
+               (:version "secrets-protocol" "0.4.0")
+               (:version "crypto-protocol" "0.11.0")
+               (:version "encoding-protocol" "0.22.2")
                "bordeaux-threads")
   :pathname "src"
   :serial t
+  ;; 0.3.0: a skeleton. The files of the credential store and of the attach rules
+  ;; are added to this list.
   :components ((:file "package")
                (:file "conditions")
                (:file "channel")
@@ -77,6 +85,10 @@
                (:version "ui-protocol" "0.7.0") "ui-protocol/headless" "ui-protocol/gallery"
                (:version "json-protocol" "0.17.0")
                (:version "logic-protocol" "0.8.1")
+               (:version "policy-protocol" "0.8.1")
+               (:version "secrets-protocol" "0.4.0")
+               (:version "crypto-protocol" "0.11.0")
+               (:version "encoding-protocol" "0.22.2")
                "bordeaux-threads"
                (:version "rove" "0.15.1") (:version "rove-fixtures" "0.1.2"))
   :pathname "tests"
@@ -92,7 +104,11 @@
                (:file "session-test")
                (:file "conformance-test")
                (:file "condition-test")
-               (:file "review-test"))
+               (:file "review-test")
+               ;; 0.3.0, wire 1.1: pairing and credentials.
+               (:file "credential-test")
+               (:file "pairing-test")
+               (:file "attach-policy-test"))
   :perform (test-op (o c)
                     ;; RUN-SUITE, not RUN: ROVE:RUN calls LOAD-SYSTEM, a recursive OPERATE
                     ;; inside this perform. TEST-OP already loaded the system.
@@ -102,7 +118,7 @@
 ;;; The wire over a WebSocket (ui-wire#3; cl-stack ui.md, "ui-wire/ws contract").
 ;;; The component list is a skeleton: add files after the package.
 (defsystem "ui-wire/ws"
-  :version "0.2.0"
+  :version "0.3.0"
   :description "ui-wire over a WebSocket: a wire-channel on a ws-protocol connection, a dial for a view, a listener for an endpoint"
   :author "Nikolai Matiushev"
   :license "MIT"

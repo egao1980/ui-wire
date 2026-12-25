@@ -1,66 +1,88 @@
 ---
-system: ui-wire/ws
-test-system: ui-wire/ws/tests
+system: ui-wire
+test-system: ui-wire/tests
 brief: ../lane-cl-stack-ui-flutter-4c9e/docs/capabilities/ui.md
 ---
 
-# `ui-wire/ws`: the wire over a WebSocket (ui-wire#3)
+# `ui-wire` 0.3.0: pairing and credentials, wire 1.1 (ui-wire#2 item 7)
 
-Brief: `docs/capabilities/ui.md` in cl-stack, section **"`ui-wire/ws` contract
-(the wire over a WebSocket)"** (the contract of this slice), on top of **"UW
-contract"** and **"UW as built (ui-wire 0.1.0)"** (the wire, its channels, the
-endpoint and the view as they are).
+Brief: `docs/capabilities/ui.md` in cl-stack, section **"ui-wire pairing and
+credentials contract (`ui-wire` 0.3.0, wire 1.1)"** (the contract of this
+slice), on top of **"UW contract"**, **"UW as built (ui-wire 0.1.0)"** and
+**"`ui-wire/ws` contract"** (the wire, the endpoint and the listener as they
+are). It is a public API on a security boundary: where the brief and a habit
+disagree, the brief holds. Its lines marked "(lane's reading)" and its "Owner
+questions" are decided for this run: build the default each one names.
 
 ## What exists (the contract; read-only)
 
-- `tests/ws/*.lisp`: the Rove tests, one package `ui-wire/ws/tests`:
-  `ws-channel-test`, `ws-listener-test`, `ws-session-test`, with the helpers in
-  `tests/ws/package.lisp`. 44 tests. They fail now because the functions they
-  call do not exist. Every socket in them is a real one on 127.0.0.1.
-- `ui-wire.asd`: the systems `ui-wire/ws` (0.2.0) and `ui-wire/ws/tests`. The
-  component list of `ui-wire/ws/tests` is final. The list of `ui-wire/ws` is a
-  skeleton: add files after `package`. Its `:depends-on` is the contract's;
-  add a first-party cl-stack system only if the brief names it.
-- `ws/package.lisp`: the package `ui-wire.ws` with every exported symbol.
-- `src/package.lisp`: `ui-wire` exports one more symbol,
-  `wire-endpoint-authenticated-p`.
-- `ui-wire` 0.1.0 as it is: its own tests (`ui-wire/tests`, 130) pass and stay
-  green. They are run by `asdf:test-system "ui-wire"`.
+- `tests/credential-test.lisp`, `tests/pairing-test.lisp`,
+  `tests/attach-policy-test.lisp`: 50 Rove tests in the package
+  `ui-wire/tests`. They fail now because the functions they call do not exist.
+  The helpers of all three are at the top of `credential-test.lisp` and of
+  `pairing-test.lisp`.
+- `tests/message-test.lisp`, test `the-message-table-is-data`, and
+  `tests/conformance/protocol.json`: changed for wire 1.1 (the four new keys,
+  version 1.1, the member `minors`). They fail now too.
+- The other 128 tests of `ui-wire/tests` and the 122 of `ui-wire/ws/tests`
+  pass now and stay green: an end of wire 1.0 and an `:authenticate` caller
+  see no change.
+- `ui-wire.asd`: version 0.3.0; the new dependencies of `ui-wire`
+  (policy-protocol, secrets-protocol, crypto-protocol, encoding-protocol) and
+  of `ui-wire/tests`; the component list of `ui-wire/tests` is final. The list
+  of `ui-wire` is a skeleton: add files to it.
+- `src/package.lisp`: `ui-wire` exports the 21 new names, with no definitions.
 
 ## What to build
 
-In `ui-wire/ws` (directory `ws/`, package `ui-wire.ws`), as the brief's section
-says, table by table:
+In `ui-wire` (`src/`), as the brief's section says, part by part:
 
-1. `+wire-subprotocol+`.
-2. **The channel**: `ws-channel`, `make-ws-channel`, `ws-channel-connection`
-   and the methods of `channel-send`, `channel-receive`, `channel-close`,
-   `channel-open-p`. Any thread may call them; ws-protocol calls the
-   connection's handlers on threads of its own.
-3. **The view end**: `wire-dial`, `wire-dial-error` with its readers.
-4. **The run end**: `wire-listener`, `make-wire-listener`,
-   `start-wire-listener`, `stop-wire-listener`, `with-wire-listener`, the
-   `wire-listener-*` readers, `wire-listener-app`, `wire-listener-open` with its
-   `continue` restart. "What the app answers" and "Origins" in the brief are
-   the rules; the origin decision is a policy-protocol policy, not a `cond`
-   chain, and a refusal can say which rule refused.
+1. **Wire 1.1 in the message table**: `minor` and `pairing` in `hello`,
+   `credential` and `expires` in `welcome`, after the keys of 1.0;
+   `(wire-versions)` → `((1 1))`.
+2. **The store**: `credential-store`, `make-credential-store` (`:clock`,
+   `:random`), `credential` and its readers, `credential-state`,
+   `issue-credential`, `list-credentials`, `revoke-credential`,
+   `issue-pairing-code`, `pairing-code-live-p`, `revoke-pairing-code`, the
+   `print-object` methods. Only digests are kept. Random octets from
+   `secrets-protocol:random-bytes`, the digest from `crypto-protocol:digest`,
+   the comparison `secrets-protocol:constant-time-equal` over every stored
+   digest with no early exit, hex and UTF-8 from encoding-protocol. Thread
+   safe.
+3. **`pairing-url`** and **`wire-credential-error`** with its reasons and
+   restarts.
+4. **The attach decision as rules**: `wire-attach-policy` (the table of the
+   brief, in that order), the facts, and the endpoint deciding by it in the
+   place of the chain in the `hello` handler and in `admit`; `:attach-rules`
+   as an inner layer. No `cond` over the cases beside the rules.
+5. **The endpoint**: `make-wire-endpoint` with `:credentials` and
+   `:attach-rules`; `wire-endpoint-credentials`,
+   `wire-connection-credential`; `wire-endpoint-authenticated-p` true with a
+   store; how a hello is judged (the five steps); the minor of a channel and
+   the `version` of its welcome; a pairing (the credential in the welcome,
+   none left behind when the hello is refused after all); `expired`,
+   `revoked` and `pairing` refusals, and what an end of 1.0 is told in their
+   place; a session that ends with its credential (pumped and served).
 
-In `ui-wire` (`src/`): `wire-endpoint-authenticated-p`.
-
-Also: a section "Over a WebSocket (`ui-wire/ws`)" in `README.md` (what it is,
-the dial, the listener, the origin rule, the `:app` seam, what is not built:
-`wss` in the listener's own server, static files).
+Also: a section "Credentials and pairing (0.3.0, wire 1.1)" in `README.md`
+(the store, a preshared token and where it may go, a pairing from the code to
+the welcome with the example lines of the brief, `pairing-url`, what a 1.0 end
+sees, the attach rules and `:attach-rules`, the limits: no channel binding, a
+store in memory, no view end yet).
 
 ## Rules for every agent
 
 - **Lisp source only through the `lisp-code` MCP server.** `.lisp` and `.asd`
   files are read with `source-outline`, `source-read`, `source-find-*` and
   written with `edit` (op `new-file` for a new file; several changes in one
-  call). No generic read, write, grep or shell text tool on Lisp source.
-  Markdown uses the ordinary file tools.
+  call). No generic read, write, grep or shell text tool on Lisp source, also
+  not on the source of a library. A library outside the workspace root is
+  explored in the live image (`repl-describe`, `repl-apropos`, `repl-arglist`,
+  `documentation`) and through its README. Markdown and JSON use the ordinary
+  file tools.
 - **Every shell command goes through the wrapper**, from the workspace root
   `D:\work\cl-workspace`: `pwsh scripts/run_cmd.ps1 -- <command>` (git:
-  `pwsh scripts/run_cmd.ps1 -C <dir> -- git ...`). PowerShell, not Git Bash. It
+  `pwsh scripts/run_cmd.ps1 -- git -C <dir> ...`). PowerShell, not Git Bash. It
   prints the last ten lines and the path of the full log; read the log with the
   file reader.
 - **One named `lisp-image` connection** for the whole step: load the checkout,
@@ -73,25 +95,29 @@ the dial, the listener, the origin rule, the `:app` seam, what is not built:
   evaluate the form in `.team-solve/registry.lisp` once (read that one file
   with the ordinary reader and pass its text to `repl-eval`): it puts this
   checkout and the newest version of every installed stack system on the ASDF
-  registry. Then `(asdf:load-system "ui-wire/ws/tests")`. Run the suite with
-  `(rove:run-suite :ui-wire/ws/tests)` on a thread of its own or as a job: it
-  takes about 30 s, and one eval call must stay under a minute.
-- **Public interface only.** Outside its own system code uses only what a
-  system exports: no `pkg::internal`, no `find-symbol`. `ui-wire/ws` is another
-  system than `ui-wire`: it uses what `ui-wire` exports (that is why
-  `wire-endpoint-authenticated-p` is exported). Something missing from
-  ws-protocol, its backend, http-server-protocol, policy-protocol or ui-protocol
-  is written in notes.md as an issue for the coordinator to file. It is not
-  worked around.
-- **Own stack first.** The server is http-server-protocol's with
-  `http-server-backend-hunchentoot`; the upgrade is `ws:upgrade`; the client is
-  `ws:connect`. No direct use of Hunchentoot, Clack, websocket-driver or
-  usocket; no private handshake, framing or HTTP code; nothing reads a file.
-  No new third-party dependency.
+  registry. Then `(asdf:load-system "ui-wire/tests")`. The suite,
+  `(rove:run-suite :ui-wire/tests)`, takes a few seconds; `ui-wire/ws/tests`
+  about thirty: run that one as a job. One eval call stays under a minute.
+- **Public interface only.** Of policy-protocol, secrets-protocol,
+  crypto-protocol, encoding-protocol, ui-protocol and json-protocol use only
+  what they export: no `pkg::internal`, no `find-symbol`. Something missing is
+  written in notes.md as an issue for the coordinator to file. It is not worked
+  around.
+- **Own stack first, and nothing private where the stack has it.** No
+  generator of random numbers of ui-wire's own (not `cl:random`, not a
+  counter, not the clock), no hash of its own, no comparison of secrets by
+  `equal`, `string=` or a hash-table lookup, no third-party crypto, random or
+  policy library, no new third-party dependency. The decision is rules
+  (policy-protocol), not a table or a chain written by hand.
+- **A secret is nowhere but where the brief says.** No token and no code in a
+  slot, a closure, a special variable, a log line, a condition's report, a
+  refusal's text, a printed form or a URL. Do not add logging of hellos.
 - **Errors are conditions with restarts** (cl-stack-conditions): typed
   conditions under `wire-error`, standard restart names, no `ignore-errors`
-  and no catch-all `error` handler in `ws/` or `src/`.
-- ws-protocol 0.9.0 and ws-backend-websocket-driver 0.12.0 are not edited.
+  and no catch-all `error` handler in `src/`. Nothing a peer sends signals out
+  of `wire-pump`.
+- `ws/` and `conformance/` need no change; do not edit them without a failing
+  test that says so.
 - `tests/`, this file and the brief are read-only. Do not delete, skip or
   weaken an assertion. A sealed test that cannot pass is reported to the
   coordinator with the reason.
@@ -99,5 +125,5 @@ the dial, the listener, the origin rule, the `:app` seam, what is not built:
   do not run `cl-repo`. Commits end with the line
   `Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>` and carry no
   session id.
-- Stop only the processes you started. Leave no server listening and no thread
-  running when you return.
+- Stop only the processes you started. Leave no thread running when you
+  return.
