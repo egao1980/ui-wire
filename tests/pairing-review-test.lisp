@@ -344,3 +344,97 @@
               (ok (notany (lambda (message) (getf message :credential)) messages))
               (ok (not (member :frame (types messages)))))
             (ok (null (ui:ui-views run)))))))))
+
+;;; ---- F8: the smaller points ----
+
+(defun types-returned-to (readings)
+  "The types a view hears that returns to its restoration record with a credential which
+expires right after the clock of its store was read READINGS times."
+  (let* ((now 3000000000)
+         (left nil)
+         (store (wire:make-credential-store
+                 :clock (lambda ()
+                          (prog1 now
+                            (when (and left (zerop (decf left))) (incf now 60))))))
+         (token (wire:issue-credential store "laptop" :life 60)))
+    (with-store-run (run endpoint store)
+      (multiple-value-bind (connection peer) (attach run endpoint :token token :minor 1)
+        (say peer '(:type :restoration :entries ((("w") :width 640))))
+        (turn run connection)
+        (wire:channel-close peer)
+        (turn run connection))
+      (setf left readings)
+      (types (answers run endpoint :token token :minor 1 :view 1 :run "run-1" :commit 1)))))
+
+(deftest a-restoration-record-is-not-for-a-credential-that-died-meanwhile
+  (ok (equal (types-returned-to 1000) '(:welcome :frame :restoration)) "while it lives")
+  ;; The reading after which the frame still goes out is the last one before the record.
+  (let ((types (loop for readings from 1 to 50
+                     for types = (types-returned-to readings)
+                     when (member :frame types) return types)))
+    (ok (equal types '(:welcome :frame :link)) "dead after the frame, before the record")))
+
+(deftest a-null-minor-or-code-is-absent-as-any-optional-key
+  ;; The rule of the message table: an optional key that is null reads as absent.
+  (dolist (key '("view" "token" "commit" "minor" "pairing"))
+    (ok (equal (wire:decode-message (format nil "{\"type\":\"hello\",\"versions\":[1],~S:null}" key))
+               '(:type :hello :versions (1)))
+        key))
+  (let ((store (clocked-store)))
+    (with-store-run (run endpoint store)
+      (wire:issue-pairing-code store "phone")
+      (dotimes (i 6)
+        (ok (equal (wire:decode-message
+                    (answer-text run endpoint
+                                 "{\"type\":\"hello\",\"versions\":[1],\"minor\":1,\"pairing\":null}"))
+                   *token-refused*)))
+      (ok (wire:pairing-code-live-p store) "it costs no try"))))
+
+(deftest-parametrize a-malformed-hello-costs-no-try
+    ((members) :ids ("code-number" "code-list" "code-false" "minor-text" "minor-negative"
+                     "minor-fraction")
+     ("\"minor\":1,\"pairing\":7")
+     ("\"minor\":1,\"pairing\":[\"AAAA-AAAA\"]")
+     ("\"minor\":1,\"pairing\":false")
+     ("\"minor\":\"1\",\"pairing\":\"AAAA-AAAA\"")
+     ("\"minor\":-1,\"pairing\":\"AAAA-AAAA\"")
+     ("\"minor\":1.5,\"pairing\":\"AAAA-AAAA\""))
+  (let ((store (clocked-store)))
+    (with-store-run (run endpoint store)
+      (wire:issue-pairing-code store "phone")
+      (dotimes (i 6)
+        (ok (eq (getf (wire:decode-message
+                       (answer-text run endpoint
+                                    (format nil "{\"type\":\"hello\",\"versions\":[1],~A}" members)))
+                      :reason)
+                :malformed)))
+      (ok (wire:pairing-code-live-p store)))))
+
+(deftest a-pairing-url-is-a-plain-web-address
+  (flet ((refused-p (base)
+           (and (eq (reason-of (lambda () (wire:pairing-url base "K7QX-2M9D"))) :url)
+                (let ((report (report-of (lambda () (wire:pairing-url base "K7QX-2M9D")))))
+                  (not (or (mentions-p "hunter2" report) (mentions-p "K7QX" report)))))))
+    (testing "a user or a password"
+      (dolist (base '("http://ada:hunter2@desk.example/" "https://ada@desk.example"
+                      "https://desk.example\\@evil.example/" "http:///ada:hunter2@desk.example/"
+                      "https://@desk.example?theme=dark"))
+        (ok (refused-p base) base)))
+    (testing "another scheme, or none"
+      (dolist (base '("javascript:alert(1)//" "file:///shell/index.html" "ftp://desk.example/"
+                      "ws://desk.example/" "httpx://desk.example/" "http:desk.example"
+                      "desk.example/" "//desk.example/" "/shell/" ""))
+        (ok (refused-p base) base)))
+    (testing "no host, or what a browser drops or rewrites"
+      (dolist (base (list "http://" "https:///shell/" " http://desk.example/"
+                          (format nil "http://desk.example/~C" #\Newline)
+                          (format nil "http://~C/ada@desk.example/" #\Tab)))
+        (ok (refused-p base) (format nil "~S" base))))
+    (testing "a fragment, an empty one too"
+      (ok (refused-p "http://desk.example/#"))))
+  (testing "what is a web address"
+    (dolist (base '("http://127.0.0.1:8080" "HTTPS://Desk.example/" "http://[::1]:8080/shell/"
+                    "https://desk.example/@ada/"))
+      (ok (equal (wire:pairing-url base "K7QX-2M9D")
+                 (concatenate 'string base "#pairing=K7QX-2M9D"))
+          base))))
