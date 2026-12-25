@@ -753,12 +753,12 @@ the answers. Returns the number of messages handled. Nothing a peer sends signal
         (+ count (drain connection))
         count)))
 
-(defun give-to-run (connection text)
-  "Have the run handle TEXT, or :EOF, on its own thread. False when the run is over. The
+(defun give-to-run (connection function)
+  "Have the run of CONNECTION call FUNCTION on its own thread. False when the run is over. The
 value of UI-RUN-ENQUEUE-CALL does not tell: it is NIL on a live run too."
   (let ((run (connection-run connection)))
     (when (ui-protocol:ui-run-live-p run)
-      (ui-protocol:ui-run-enqueue-call run (lambda () (take-text connection text)))
+      (ui-protocol:ui-run-enqueue-call run function)
       t)))
 
 (defun await-close (connection)
@@ -770,11 +770,16 @@ with the call still in its queue."
 
 (defun serve (connection)
   "The reader thread of CONNECTION. While the run lives its thread alone closes the
-connection; afterwards nobody else uses it, and this thread does."
+connection; afterwards nobody else uses it, and this thread does. Four times a second it
+looks whether the session is over: a peer that says nothing would not make anybody ask."
   (loop until (eq (connection-state connection) :closed)
         do (let ((text (hear (connection-channel connection) 1/4)))
-             (cond ((null text) (refuse-orphan connection))
-                   ((give-to-run connection text)
+             (cond ((null text)
+                    (if (and (session-over connection)
+                             (give-to-run connection (lambda () (end-session connection))))
+                        (await-close connection)
+                        (refuse-orphan connection)))
+                   ((give-to-run connection (lambda () (take-text connection text)))
                     (when (eq text :eof) (await-close connection)))
                    ((eq text :eof) (shut connection))
                    (t (refuse-orphan connection))))))
