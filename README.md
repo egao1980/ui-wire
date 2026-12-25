@@ -4,7 +4,7 @@ The versioned wire between a [ui-protocol](https://github.com/egao1980/ui-protoc
 
 Contract: [ui.md, UW contract](https://github.com/egao1980/cl-stack/blob/main/docs/capabilities/ui.md#uw-contract).
 
-**Status:** 0.1.0, wire version 1.0: both ends, two channels and the conformance suite are built and pass their tests. Nothing is published yet.
+**Status:** 0.2.0, wire version 1.0: both ends, the channels (memory, streams, WebSocket) and the conformance suite are built and pass their tests. Nothing is published yet.
 
 ## What the wire is
 
@@ -34,7 +34,8 @@ Lisp data travels as JSON by one table (a keyword is `{"$kw":"name"}`, a symbol 
 |--------|---------|-------|
 | `ui-wire` | `ui-wire` (nickname `stack-ui-wire`) | values and messages, the version rule, the admission rules, channels, the run end (`wire-endpoint`), the view end (`wire-view`), conditions |
 | `ui-wire/conformance` | `ui-wire.conformance` | the conformance program, the script runner, the data files |
-| `ui-wire/tests` | `ui-wire/tests` | the Rove tests |
+| `ui-wire/ws` | `ui-wire.ws` (nickname `stack-ui-wire-ws`) | the wire over a WebSocket: the channel, the dial, the listener |
+| `ui-wire/tests`, `ui-wire/ws/tests` | the same names | the Rove tests |
 
 ## Use
 
@@ -74,6 +75,35 @@ A run behind an endpoint, and a view that knows it only through a channel:
 - **A value with no wire form** is the program's error, signalled where the run commits. A peer that asks for the same value later (an attach, a return, `resync`) gets the frame with `null` in its place, and a refusal leaves `current` out.
 - **Admission.** What an end does with a message in a state is a logic-protocol rule set. `(wire-admission-rules)` returns it and `:admission-rules` takes it with your own rules added; `(wire-admission-table)` shows it resolved.
 - **Conditions.** All are `wire-error`s: `wire-encode-error` (`use-value`: another datum), `wire-decode-error` (`use-value` for an unknown symbol), `wire-channel-closed`, and at the view end `wire-refused` (`continue`, or `use-value` with other versions). At the run end nothing a peer sends is signalled: it is answered.
+
+## Over a WebSocket (`ui-wire/ws`)
+
+The system `ui-wire/ws` (package `ui-wire.ws`) carries the wire over a WebSocket: a `wire-channel` on a [ws-protocol](https://github.com/egao1980/ws-protocol) connection, a dial for the view end and a listener for the run end. Contract: [ui.md, `ui-wire/ws` contract](https://github.com/egao1980/cl-stack/blob/main/docs/capabilities/ui.md#ui-wirews-contract-the-wire-over-a-websocket).
+
+```lisp
+(asdf:load-system "ui-wire/ws")
+
+;; the run end: *endpoint* stands in front of a run with a loop
+(defvar *listener* (ui-wire.ws:start-wire-listener (ui-wire.ws:make-wire-listener *endpoint*)))
+(ui-wire.ws:wire-listener-url *listener*)        ; => "ws://127.0.0.1:61181/ws", a free port
+
+;; the view end, in this image or another
+(ui-wire:wire-view-connect *view* (ui-wire.ws:wire-dial "ws://127.0.0.1:61181/ws"))
+
+(ui-wire.ws:stop-wire-listener *listener*)       ; every view it accepted is away
+```
+
+- **The dial.** `wire-dial` offers the subprotocol `ui-wire.1` and returns a `ws-channel`. No answer, a refusal or a server that does not select the subprotocol signals `wire-dial-error` (a `wire-error`, with `wire-dial-error-url` and `wire-dial-error-cause`). It dials once: to come back, dial again and give the view the new channel.
+- **The listener.** `make-wire-listener` takes `:host` (`"127.0.0.1"`), `:port` (0, a free one) and `:path` (`"/ws"`). Each accepted socket becomes a `wire-connection`, and `:on-accept` is called with it before the handshake is answered, so it has to return soon. When it signals, that socket is closed, its client gets a 500 and the listener serves on. The default is `wire-serve`, for a run with a loop. For a run stepped by hand, pass a function that keeps the connection, and `wire-pump` it. A stopped listener can be started again; with port 0 it gets another free port. `with-wire-listener` starts and stops one around a body.
+- **Hosts.** `:hosts` is every name the listener is reached by: strings such as `"shell.example"` or `"::1"`, without port, brackets or trailing dot, compared without case, or `:any`. A request for the wire path whose `Host` names another host is refused with 403, whatever its origin: that is what a page does whose name was rebound to this machine (DNS rebinding). A request without `Host` is judged by its origin alone. The default is `127.0.0.1`, `localhost`, `::1` and `:host` when `:host` is loopback, and otherwise `:host`. A wildcard address (`0.0.0.0`, `::`) is no name: a listener bound to one refuses every request that names a host until you give it `:hosts`. A list you give is the whole list. `wire-listener-hosts` reads it.
+- **Off loopback** the endpoint has to authenticate. Without `:authenticate`, `make-wire-listener` signals `wire-listener-open` when `:host` or one of `:hosts` is anything but `localhost`, `127.x.x.x` or `::1`, or when `:hosts` is `:any`; `wire-listener-open-hosts` says which. The restart `continue` makes the listener anyway. The token travels in `hello`, not in a header or the URL.
+- **Origins.** Any page open in a browser can dial a listener on loopback, so the listener looks at `Origin`. It admits a request without one (not a browser), the page's own origin (`http://` or `https://` plus the request's `Host`, when that is one of the hosts above), and the origins in `:origins`, a list of strings such as `"https://shell.example"` or `:any`. Every other origin gets a 403, `null` and a repeated `Origin` included. The 403 names the rule; the rules are a policy-protocol policy.
+- **Wrong arguments.** An origin is `scheme://host` or `scheme://host:port`, with no path, query or slash at the end. `:path` begins with `/`. Anything else could never match, so it is a `type-error` with the restart `store-value`.
+- **Other paths: `:app`.** A plain request for the wire path is answered 426, and a client that offers only other subprotocols 400. Every other path goes to `:app`, a Clack app; without one the answer is 404. The listener does not check `Host` for `:app`: an app beside a loopback listener should do that itself, or a rebound page can read what it serves.
+- **In a server of your own.** `wire-listener-app` is the whole listener as a Clack app. The listener does not see the server it is mounted in, so say in `:hosts` by which names that server is reached: `(make-wire-listener *endpoint* :hosts '("shell.example"))`. `stop-wire-listener` closes the channels accepted there too, and upgrades after it are answered 503.
+- **Sending blocks.** `channel-send` writes to the socket before it returns. A peer that stops reading can hold up the thread that sends, which at the run end is the UI thread, once the socket's buffers are full.
+
+Not built: `wss` in the listener's own server, which speaks cleartext (mount `wire-listener-app` in a server with TLS), and static files (pass an `:app` that serves them).
 
 ## The conformance suite
 
@@ -196,6 +226,7 @@ In Lisp `(ui-wire.conformance:run-conformance-script pathname)` plays a script a
 
 ```lisp
 (asdf:test-system "ui-wire")
+(asdf:test-system "ui-wire/ws")   ; real sockets on 127.0.0.1
 ```
 
 ## License

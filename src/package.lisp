@@ -33,4 +33,4 @@ Contract: cl-stack docs/capabilities/ui.md, section UW contract.")
    #:wire-encode-error #:wire-error-datum
    #:wire-decode-error #:wire-error-source
    #:wire-channel-closed #:wire-error-channel
-   #:wire-refused #:wire-error-versions))
+   #:wire-refused #:wire-error-versions #:wire-endpoint-authenticated-p))

@@ -114,6 +114,11 @@ for any number; a longer one is malformed and is not decoded."
                                 :program (admission-program :run admission-rules)
                                 :max-message-size max-message-size))
 
+(defun wire-endpoint-authenticated-p (endpoint)
+  "True when ENDPOINT was made with :AUTHENTICATE, so that no hello is taken at its own
+word. A listener that others can reach asks this."
+  (and (endpoint-authenticate endpoint) t))
+
 (defun wire-accept (endpoint channel)
   "A new WIRE-CONNECTION on CHANNEL, in state :HANDSHAKE. Any thread. Give it to
 WIRE-PUMP on the UI thread, or to WIRE-SERVE."
