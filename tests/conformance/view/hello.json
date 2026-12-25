@@ -1,0 +1,14 @@
+{
+  "name": "hello",
+  "end": "view",
+  "about": "The first message of a view on a channel is hello: the major versions it speaks, its class, and its principal and token when it has them. A view that was never attached names no view id, no commit and no run.",
+  "setup": {"class": "compact", "principal": "Ada", "token": "s3cret"},
+  "steps": [
+    {"expect": {"type": "hello", "versions": [1], "class": "compact", "principal": "Ada", "token": "s3cret", "view": null, "commit": null, "run": null}},
+    {"expect-none": true},
+    {"state": {"link": "connecting", "commit": null, "run": null, "outbox": []}},
+    {"send": {"type": "welcome", "version": [1, 0], "run": "run-1", "view": 3, "class": "compact", "commit": 1}},
+    {"state": {"link": "connected", "view": 3, "run": "run-1", "commit": null}},
+    {"expect-none": true}
+  ]
+}

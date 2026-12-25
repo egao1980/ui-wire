@@ -1,0 +1,15 @@
+{
+  "name": "second-hello",
+  "end": "run",
+  "about": "A second hello on a channel that is attached is answered with error malformed naming hello; the view stays attached as it was.",
+  "steps": [
+    {"send": {"type": "hello", "versions": [1], "principal": "Ada"}},
+    {"expect": {"type": "welcome", "view": 1, "commit": 1}},
+    {"expect": {"type": "frame", "kind": "tree", "commit": 1}},
+    {"send": {"type": "hello", "versions": [1], "principal": "Bo"}},
+    {"expect": {"type": "error", "reason": "malformed", "of": "hello"}},
+    {"do": "message", "message": [{"$kw": "bump"}]},
+    {"expect": {"type": "frame", "kind": "ops", "commit": 2, "from": 1}},
+    {"expect-none": true}
+  ]
+}

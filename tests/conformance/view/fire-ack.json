@@ -1,0 +1,47 @@
+{
+  "name": "fire-ack",
+  "end": "view",
+  "about": "A connected view sends each event at once, with the next id (from 1, one more each time) and the commit it has. Its own tree takes the value it reports. Results are kept once each, and the ack names the highest id up to which every event has its result.",
+  "setup": {"reports": [["change", "value"]]},
+  "steps": [
+    {"expect": {"type": "hello", "versions": [1]}},
+    {"send": {"type": "welcome", "version": [1, 0], "run": "run-1", "view": 1, "class": "full", "commit": 1}},
+    {"send": {"type": "frame", "kind": "tree", "commit": 1, "seen": 0,
+              "ops": [
+                ["create", 1, "ui-protocol:window", ["title", "T", "on-resize", [{"$kw": "resized"}]]],
+                ["create", 2, "ui-protocol:text-input", ["value", "", "on-change", [{"$kw": "name"}], "enabled", true]],
+                ["insert", 1, 2, 0],
+                ["create", 3, "ui-protocol:button", ["label", "Save", "on-click", {"$kw": "save"}, "enabled", true]],
+                ["insert", 1, 3, 1],
+                ["insert", 0, 1, 0]],
+              "keys": [[1, "w"], [2, "name"], [3, "save"]],
+              "rules": [
+                {"handle": 2, "event": "change", "offline": "queue"},
+                {"handle": 3, "event": "click", "offline": "block"}]}},
+    {"expect": {"type": "ack", "commit": 1, "results": 0}},
+    {"do": "fire", "path": ["w", "name"], "event": "change", "payload": ["Ada"]},
+    {"expect": {"type": "events", "events": [{"id": 1, "commit": 1, "handle": 2, "event": "change", "payload": ["Ada"], "queued": null}]}},
+    {"state": {"values": [[["w", "name"], "value", "Ada"]], "outbox": [], "results": []}},
+    {"do": "fire", "path": ["w", "save"], "event": "click"},
+    {"expect": {"type": "events", "events": [{"id": 2, "commit": 1, "handle": 3, "event": "click", "payload": null, "queued": null}]}},
+    {"send": {"type": "results", "results": [{"id": 2, "status": "refused", "reason": "disabled", "text": "disabled: w/save is disabled"}]}},
+    {"expect": {"type": "ack", "commit": 1, "results": 0}},
+    {"send": {"type": "results", "results": [{"id": 1, "status": "applied"}]}},
+    {"expect": {"type": "ack", "commit": 1, "results": 2}},
+    {"state": {"results": [
+      {"id": 2, "status": "refused", "reason": "disabled", "text": "disabled: w/save is disabled"},
+      {"id": 1, "status": "applied"}]}},
+    {"send": {"type": "results", "results": [{"id": 1, "status": "applied"}]}},
+    {"expect-none": true},
+    {"state": {"results": [
+      {"id": 2, "status": "refused", "reason": "disabled"},
+      {"id": 1, "status": "applied"}]}},
+    {"do": "fire", "path": ["w", "name"], "event": "change", "payload": ["Ada L."]},
+    {"expect": {"type": "events", "events": [{"id": 3, "commit": 1, "handle": 2, "event": "change", "payload": ["Ada L."]}]}},
+    {"do": "resend", "id": 3},
+    {"expect": {"type": "events", "events": [{"id": 3, "commit": 1, "handle": 2, "event": "change", "payload": ["Ada L."]}]}},
+    {"send": {"type": "results", "results": [{"id": 3, "status": "applied"}]}},
+    {"expect": {"type": "ack", "commit": 1, "results": 3}},
+    {"expect-none": true}
+  ]
+}

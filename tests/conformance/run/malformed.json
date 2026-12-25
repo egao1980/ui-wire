@@ -1,0 +1,30 @@
+{
+  "name": "malformed",
+  "end": "run",
+  "about": "After the attach, text that is no JSON, an object with no type, a message that lacks a required key and a value that does not decode (a symbol the run does not have) are each answered with error malformed. Nothing of them reaches the run, and the connection goes on.",
+  "steps": [
+    {"send": {"type": "hello", "versions": [1], "principal": "Ada"}},
+    {"expect": {"type": "welcome", "view": 1, "commit": 1}},
+    {"expect": {"type": "frame", "kind": "tree", "commit": 1}},
+    {"send": "this is not JSON"},
+    {"expect": {"type": "error", "reason": "malformed"}},
+    {"send": "[1, 2, 3]"},
+    {"expect": {"type": "error", "reason": "malformed"}},
+    {"send": {"no": "type"}},
+    {"expect": {"type": "error", "reason": "malformed"}},
+    {"send": {"type": "events"}},
+    {"expect": {"type": "error", "reason": "malformed"}},
+    {"send": {"type": "events", "events": [{"id": 1, "event": "change"}]}},
+    {"expect": {"type": "error", "reason": "malformed"}},
+    {"send": {"type": "events", "events": [{"id": 1, "commit": 1, "handle": 2, "event": "change", "payload": [{"$sym": "no-such-package:no-such-symbol"}]}]}},
+    {"expect": {"type": "error", "reason": "malformed"}},
+    {"send": {"type": "events", "events": [{"id": 1, "commit": 1, "handle": 2, "event": "change", "payload": [{"$what": 1}]}]}},
+    {"expect": {"type": "error", "reason": "malformed"}},
+    {"send": {"type": "ping", "n": 1}},
+    {"expect": {"type": "pong", "n": 1}},
+    {"send": {"type": "events", "events": [{"id": 1, "commit": 1, "handle": 2, "event": "change", "payload": ["Ada"]}]}},
+    {"expect": {"type": "results", "results": [{"id": 1, "status": "applied"}]}},
+    {"expect": {"type": "frame", "kind": "ops", "commit": 2, "from": 1, "seen": 1}},
+    {"expect-none": true}
+  ]
+}

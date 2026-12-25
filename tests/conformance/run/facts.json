@@ -1,0 +1,19 @@
+{
+  "name": "facts",
+  "end": "run",
+  "about": "facts sets the view's facts in the run, in order; null retracts. A fact that changes no choice causes no frame. A fact the run cannot keep (a value that is no constant) is answered with error malformed; the facts before it stay set.",
+  "steps": [
+    {"send": {"type": "hello", "versions": [1], "principal": "Ada"}},
+    {"expect": {"type": "welcome", "view": 1, "commit": 1}},
+    {"expect": {"type": "frame", "kind": "tree", "commit": 1}},
+    {"send": {"type": "facts", "facts": [[{"$kw": "width"}, 800], [{"$kw": "pointer"}, {"$kw": "fine"}], [{"$kw": "width"}, 640]]}},
+    {"expect-none": true},
+    {"send": {"type": "facts", "facts": [[{"$kw": "pointer"}, null]]}},
+    {"expect-none": true},
+    {"send": {"type": "facts", "facts": [[{"$kw": "height"}, 480], [{"$kw": "size"}, [640, 480]]]}},
+    {"expect": {"type": "error", "reason": "malformed", "of": "facts"}},
+    {"send": {"type": "ping"}},
+    {"expect": {"type": "pong", "n": null}},
+    {"expect-none": true}
+  ]
+}

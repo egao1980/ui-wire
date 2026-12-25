@@ -1,0 +1,16 @@
+{
+  "name": "link-detached",
+  "end": "view",
+  "about": "link detached: the run gave the view up. The view is detached, keeps its tree and does not come back by itself.",
+  "steps": [
+    {"expect": {"type": "hello", "versions": [1]}},
+    {"send": {"type": "welcome", "version": [1, 0], "run": "run-1", "view": 1, "class": "full", "commit": 1}},
+    {"send": {"type": "frame", "kind": "tree", "commit": 1, "seen": 0,
+              "ops": [["create", 4, "ui-protocol:text", ["string", "0"]], ["insert", 0, 4, 0]],
+              "keys": [[4, "count"]]}},
+    {"expect": {"type": "ack", "commit": 1}},
+    {"send": {"type": "link", "link": "detached", "reason": "closed"}},
+    {"expect-none": true},
+    {"state": {"link": "detached", "commit": 1, "values": [[["count"], "string", "0"]]}}
+  ]
+}

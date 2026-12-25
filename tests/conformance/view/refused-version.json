@@ -1,0 +1,11 @@
+{
+  "name": "refused-version",
+  "end": "view",
+  "about": "A refused hello leaves the view detached; it sends nothing more on its own.",
+  "steps": [
+    {"expect": {"type": "hello", "versions": [1]}},
+    {"send": {"type": "refused", "reason": "version", "versions": [2], "text": "version: this run speaks 2"}},
+    {"expect-none": true},
+    {"state": {"link": "detached", "commit": null}}
+  ]
+}

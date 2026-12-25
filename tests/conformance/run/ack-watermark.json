@@ -1,0 +1,26 @@
+{
+  "name": "ack-watermark",
+  "end": "run",
+  "about": "ack results N is the view's word that it holds every result up to N. An event with an id at or below N is not delivered again: it is answered refused acked. Ids above N go on as usual.",
+  "steps": [
+    {"send": {"type": "hello", "versions": [1], "principal": "Ada"}},
+    {"expect": {"type": "welcome", "view": 1, "commit": 1}},
+    {"expect": {"type": "frame", "kind": "tree", "commit": 1}},
+    {"send": {"type": "events", "events": [{"id": 1, "commit": 1, "handle": 2, "event": "change", "payload": ["Ada"]}]}},
+    {"expect": {"type": "results", "results": [{"id": 1, "status": "applied"}]}},
+    {"expect": {"type": "frame", "kind": "ops", "commit": 2, "from": 1, "seen": 1}},
+    {"send": {"type": "ack", "commit": 2, "results": 1}},
+    {"expect-none": true},
+    {"send": {"type": "events", "events": [
+      {"id": 1, "commit": 1, "handle": 2, "event": "change", "payload": ["Ada"]},
+      {"id": 2, "commit": 2, "handle": 3, "event": "click"}]}},
+    {"expect": {"type": "results", "results": [
+      {"id": 1, "status": "refused", "reason": "acked", "text": null},
+      {"id": 2, "status": "applied"}]}},
+    {"expect": {"type": "frame", "kind": "ops", "commit": 3, "from": 2, "seen": 2, "ops": [["set", 4, "string", "1"]]}},
+    {"send": {"type": "ack", "results": 1}},
+    {"send": {"type": "events", "events": [{"id": 2, "commit": 2, "handle": 3, "event": "click"}]}},
+    {"expect": {"type": "results", "results": [{"id": 2, "status": "applied"}]}},
+    {"expect-none": true}
+  ]
+}

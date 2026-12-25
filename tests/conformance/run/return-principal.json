@@ -1,0 +1,28 @@
+{
+  "name": "return-principal",
+  "end": "run",
+  "about": "A view comes back only for the principal it was attached for. A hello that names the view for another principal, or for none, is refused denied, and the view stays away for its owner.",
+  "steps": [
+    {"send": {"type": "hello", "versions": [1], "principal": "Ada"}},
+    {"expect": {"type": "welcome", "run": {"$bind": "run"}, "view": {"$bind": "view"}, "commit": 1}},
+    {"expect": {"type": "frame", "kind": "tree", "commit": 1}},
+    {"do": "break"},
+    {"do": "connect"},
+    {"send": {"type": "hello", "versions": [1], "principal": "Bo", "view": {"$ref": "view"}, "run": {"$ref": "run"}, "commit": 1}},
+    {"expect": {"type": "refused", "reason": "denied"}},
+    {"expect-closed": true},
+    {"do": "connect"},
+    {"send": {"type": "hello", "versions": [1], "view": {"$ref": "view"}, "run": {"$ref": "run"}, "commit": 1}},
+    {"expect": {"type": "refused", "reason": "denied"}},
+    {"expect-closed": true},
+    {"do": "connect"},
+    {"send": {"type": "hello", "versions": [1], "principal": ["agent", "Ada"], "view": {"$ref": "view"}, "run": {"$ref": "run"}, "commit": 1}},
+    {"expect": {"type": "refused", "reason": "denied"}},
+    {"expect-closed": true},
+    {"do": "connect"},
+    {"send": {"type": "hello", "versions": [1], "principal": ["person", "Ada"], "view": {"$ref": "view"}, "run": {"$ref": "run"}, "commit": 1}},
+    {"expect": {"type": "welcome", "view": {"$ref": "view"}, "commit": 1}},
+    {"expect": {"type": "frame", "kind": "ops", "commit": 1, "from": 1, "ops": []}},
+    {"expect-none": true}
+  ]
+}

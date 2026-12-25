@@ -1,0 +1,15 @@
+{
+  "name": "other-run",
+  "end": "run",
+  "about": "A hello that names a run id other than this run's comes from a view of another run: its view id and its commit mean nothing here. It is attached as a new view, with an id of this run's choosing, and gets the tree.",
+  "steps": [
+    {"send": {"type": "hello", "versions": [1], "principal": "Ada"}},
+    {"expect": {"type": "welcome", "run": {"$bind": "run"}, "view": 1, "commit": 1}},
+    {"expect": {"type": "frame", "kind": "tree", "commit": 1}},
+    {"do": "connect"},
+    {"send": {"type": "hello", "versions": [1], "principal": "Bo", "view": 1, "run": "a-run-that-is-gone", "commit": 12}},
+    {"expect": {"type": "welcome", "run": {"$ref": "run"}, "view": 2, "commit": 1}},
+    {"expect": {"type": "frame", "kind": "tree", "commit": 1, "from": null}},
+    {"expect-none": true}
+  ]
+}

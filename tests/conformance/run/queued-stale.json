@@ -1,0 +1,24 @@
+{
+  "name": "queued-stale",
+  "end": "run",
+  "about": "An event that waited in an outbox (queued) is refused stale when someone else changed the value since the commit it was made against. The result carries the run's explanation: text, and current, the value now. The same event not marked queued is applied (last wins); the view reported the value itself, so the run owes it no op and makes no commit for it.",
+  "steps": [
+    {"send": {"type": "hello", "versions": [1], "principal": "Ada"}},
+    {"expect": {"type": "welcome", "view": 1, "commit": 1}},
+    {"expect": {"type": "frame", "kind": "tree", "commit": 1}},
+    {"do": "message", "message": [{"$kw": "rename"}, "Bo"]},
+    {"expect": {"type": "frame", "kind": "ops", "commit": 2, "from": 1}},
+    {"send": {"type": "events", "events": [{"id": 1, "commit": 1, "handle": 2, "event": "change", "payload": ["Ada"], "queued": true}]}},
+    {"expect": {"type": "results", "results": [
+      {"id": 1, "status": "refused", "reason": "stale",
+       "text": "stale: \"program\" changed :value of w/name since commit 1, which the event was made against",
+       "current": "Bo"}]}},
+    {"expect-none": true},
+    {"send": {"type": "events", "events": [{"id": 2, "commit": 1, "handle": 2, "event": "change", "payload": ["Ada"]}]}},
+    {"expect": {"type": "results", "results": [{"id": 2, "status": "applied"}]}},
+    {"expect-none": true},
+    {"do": "message", "message": [{"$kw": "bump"}]},
+    {"expect": {"type": "frame", "kind": "ops", "commit": 3, "from": 2, "seen": 2, "ops": [["set", 4, "string", "1"]]}},
+    {"expect-none": true}
+  ]
+}

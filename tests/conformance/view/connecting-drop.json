@@ -1,0 +1,22 @@
+{
+  "name": "connecting-drop",
+  "end": "view",
+  "about": "Until its hello is answered a view takes welcome and refused only: anything else is dropped, with no answer.",
+  "steps": [
+    {"expect": {"type": "hello", "versions": [1]}},
+    {"send": {"type": "ping", "n": 1}},
+    {"send": {"type": "frame", "kind": "tree", "commit": 1, "seen": 0,
+              "ops": [["create", 4, "ui-protocol:text", ["string", "early"]], ["insert", 0, 4, 0]],
+              "keys": [[4, "count"]]}},
+    {"send": {"type": "flurb"}},
+    {"send": "this is not JSON"},
+    {"expect-none": true},
+    {"state": {"link": "connecting", "commit": null, "missing": [["count"]]}},
+    {"send": {"type": "welcome", "version": [1, 0], "run": "run-1", "view": 1, "class": "full", "commit": 1}},
+    {"send": {"type": "frame", "kind": "tree", "commit": 1, "seen": 0,
+              "ops": [["create", 4, "ui-protocol:text", ["string", "0"]], ["insert", 0, 4, 0]],
+              "keys": [[4, "count"]]}},
+    {"expect": {"type": "ack", "commit": 1}},
+    {"state": {"link": "connected", "commit": 1, "values": [[["count"], "string", "0"]]}}
+  ]
+}

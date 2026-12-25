@@ -1,0 +1,20 @@
+{
+  "name": "events-results",
+  "end": "run",
+  "about": "Every event of an events message gets one result, in order: applied; refused gone and refused disabled with the run's explanation as text. The frame of the commit the applied event caused comes after the results and has seen 3.",
+  "steps": [
+    {"send": {"type": "hello", "versions": [1], "principal": "Ada"}},
+    {"expect": {"type": "welcome", "version": [1, 0], "view": 1, "commit": 1}},
+    {"expect": {"type": "frame", "kind": "tree", "commit": 1, "seen": 0}},
+    {"send": {"type": "events", "events": [
+      {"id": 1, "commit": 1, "handle": 2, "event": "change", "payload": ["Ada"]},
+      {"id": 2, "handle": 999, "event": "click"},
+      {"id": 3, "commit": 1, "handle": 3, "event": "click"}]}},
+    {"expect": {"type": "results", "results": [
+      {"id": 1, "status": "applied", "reason": null, "text": null},
+      {"id": 2, "status": "refused", "reason": "gone", "text": "gone: node 999 is not mounted"},
+      {"id": 3, "status": "refused", "reason": "disabled", "text": "disabled: w/save is disabled"}]}},
+    {"expect": {"type": "frame", "kind": "ops", "commit": 2, "from": 1, "seen": 3, "ops": [["set", 3, "enabled", true]], "keys": null, "rules": null}},
+    {"expect-none": true}
+  ]
+}

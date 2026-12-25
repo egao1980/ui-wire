@@ -1,0 +1,20 @@
+{
+  "name": "no-echo",
+  "end": "view",
+  "about": "Applying an op never makes an event: a set of an input's value is shown and answered with the ack only.",
+  "setup": {"reports": [["change", "value"]]},
+  "steps": [
+    {"expect": {"type": "hello", "versions": [1]}},
+    {"send": {"type": "welcome", "version": [1, 0], "run": "run-1", "view": 1, "class": "full", "commit": 1}},
+    {"send": {"type": "frame", "kind": "tree", "commit": 1, "seen": 0,
+              "ops": [
+                ["create", 2, "ui-protocol:text-input", ["value", "", "on-change", [{"$kw": "name"}]]],
+                ["insert", 0, 2, 0]],
+              "keys": [[2, "name"]]}},
+    {"expect": {"type": "ack", "commit": 1}},
+    {"send": {"type": "frame", "kind": "ops", "commit": 2, "from": 1, "seen": 0, "ops": [["set", 2, "value", "Bo"]]}},
+    {"expect": {"type": "ack", "commit": 2}},
+    {"expect-none": true},
+    {"state": {"commit": 2, "outbox": [], "values": [[["name"], "value", "Bo"]]}}
+  ]
+}
