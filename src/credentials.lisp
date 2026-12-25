@@ -289,15 +289,36 @@ comparison, so that the time of a refusal does not tell whether a code is live."
                    (setf (store-code store) nil))
                  nil))))))
 
+(defun web-address-p (url)
+  "True when URL is http or https and names a host and no user. A browser drops control
+characters and reads a backslash as a slash, which would make another host of it: neither may
+be there."
+  (let* ((scheme (find-if (lambda (scheme)
+                            (let ((end (mismatch scheme url :test #'char-equal)))
+                              (or (null end) (= end (length scheme)))))
+                          '("http://" "https://")))
+         (start (length scheme))
+         (host (and scheme
+                    (subseq url start (position-if (lambda (char) (find char "/?")) url
+                                                   :start start)))))
+    (and scheme
+         (string/= host "")
+         (not (find #\@ host))
+         (every (lambda (char) (and (graphic-char-p char) (not (find char " \\")))) url))))
+
 (defun pairing-url (base code)
   "BASE#pairing=XXXX-XXXX, the URL a person opens to pair with CODE. A fragment is not sent to
 a server.
 
 A CODE that is none, which every token is, signals WIRE-CREDENTIAL-ERROR, reason :NOT-A-CODE,
-with the restart USE-VALUE. A BASE with a fragment signals it with the reason :URL."
+with the restart USE-VALUE. A BASE with a fragment, with a user or a password, or that is no
+http or https address signals it with the reason :URL."
   (check-type base string)
   (when (find #\# base)
     (error 'wire-credential-error :reason :url :text "the URL has a fragment already"))
+  (unless (web-address-p base)
+    (error 'wire-credential-error
+           :reason :url :text "the URL has to be http or https, with a host and no user"))
   (loop for characters = (entered-code code)
         until characters
         do (setf code (restart-case (error 'wire-credential-error

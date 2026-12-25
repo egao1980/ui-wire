@@ -127,7 +127,7 @@ The code lives 120 seconds, works once and dies at the fifth failed try. A store
 - A code is spent by the hello that says it, also when that hello is then refused. In that case no credential stays in the store.
 - When the random source fails during a pairing, the pairing fails closed: the view is refused with `denied`, nothing is attached, no credential is in the store and the code stays spent. The program sees the refusal only: `wire-pump` does not signal the `secrets-error`. (The contract does not say what happens here; this is this library's reading.)
 
-**`pairing-url`.** `(ui-wire:pairing-url "http://127.0.0.1:8080/" code)` returns `http://127.0.0.1:8080/#pairing=K7QX-2M9D`, to open or to show as a QR code. A fragment is not sent to a server. Only a code may go there: anything else, which every token is, signals `wire-credential-error` (reason `:not-a-code`, restart `use-value`).
+**`pairing-url`.** `(ui-wire:pairing-url "http://127.0.0.1:8080/" code)` returns `http://127.0.0.1:8080/#pairing=K7QX-2M9D`, to open or to show as a QR code. A fragment is not sent to a server. Only a code may go there: anything else, which every token is, signals `wire-credential-error` (reason `:not-a-code`, restart `use-value`). The base has to be an `http` or `https` address with a host, no user or password and no fragment, else the reason is `:url`. A query is kept as it is: put no secret there.
 
 **An end of 1.0** sees nothing of this. The welcome is `[1,0]` to a hello without `minor`, with no new key; its `pairing` is not looked at; an expired or revoked token is refused with `token`; a session that ends with its credential is told `closed`.
 
@@ -150,6 +150,7 @@ The id of a rule that is a reason of the wire (`ended`, `token`, …) becomes th
 
 - The wire has no channel binding: who can read a `hello` has its token. Off loopback use TLS.
 - The store is in memory: credentials do not outlive the image.
+- Who can read the store's memory finds digests. That of a token is of no use: a token is 256 random bits. That of a live code is worth the code: 40 bits can be searched within its two minutes, and a salt would not change that. It is dropped with the code.
 - A paired credential is not renewed. When it expires, pair again.
 - Anyone who can dial can use up the five tries of a code. That denies a pairing and grants none.
 - `wire-view` is an end of 1.0: it can present a token, it cannot pair. No view end speaks 1.1 yet.

@@ -579,7 +579,7 @@ after it. Whatever else happens, the store has no such credential, and it is dea
 (defun say-restoration (connection)
   "Send the record the run holds for the view of CONNECTION, when it holds one and the
 session is not over already."
-  (when (listening-p connection)
+  (when (and (listening-p connection) (not (session-over connection)))
     (let ((entries (ui-protocol:ui-restoration (connection-run connection)
                                                (wire-connection-view connection))))
       (when entries (say connection (list :type :restoration :entries entries))))))
