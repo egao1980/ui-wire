@@ -56,7 +56,9 @@ name is not looked up, whatever it begins with."
       (let ((parts (uiop:split-string host :separator ".")))
         (and (= (length parts) 4)
              (every (lambda (part)
-                      (and (<= 1 (length part) 3) (every #'digit-char-p part)
+                      ;; DIGIT-CHAR-P takes the digits of every script.
+                      (and (<= 1 (length part) 3)
+                           (every (lambda (char) (char<= #\0 char #\9)) part)
                            (<= (parse-integer part) 255)))
                     parts)
              (= (parse-integer (first parts)) 127)))))

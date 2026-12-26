@@ -4,7 +4,7 @@ The versioned wire between a [ui-protocol](https://github.com/egao1980/ui-protoc
 
 Contract: [ui.md, UW contract](https://github.com/egao1980/cl-stack/blob/main/docs/capabilities/ui.md#uw-contract).
 
-**Status:** 0.3.0. The run end speaks wire version 1.1 (credentials and pairing) and serves ends of 1.0; the view end speaks 1.0. The channels (memory, streams, WebSocket) and the conformance suite, whose scripts are those of 1.0, are built and pass their tests.
+**Status:** 0.4.0. The run end speaks wire version 1.1 (credentials and pairing) and serves ends of 1.0; the view end speaks 1.0. The channels (memory, streams, WebSocket) and the conformance suite, whose scripts are those of 1.0, are built and pass their tests.
 
 ## What the wire is
 
@@ -85,7 +85,7 @@ A **credential store** lets a run decide who may attach. It issues tokens, each 
 (setf *endpoint* (ui-wire:make-wire-endpoint *run* :credentials *store*))
 ```
 
-An endpoint with a store never takes a hello's own `principal`, so a listener off loopback accepts it as it accepts one with `:authenticate`.
+An endpoint with a store never takes a hello's own `principal`, so `make-wire-listener` accepts it off loopback as it accepts one with `:authenticate`. Its tokens still have to stay private: opening such a listener without TLS signals `wire-listener-cleartext` (see "In clear" below).
 
 **A preshared token.** Issue it before the view starts:
 
@@ -148,7 +148,7 @@ The id of a rule that is a reason of the wire (`ended`, `token`, …) becomes th
 
 **Limits.**
 
-- The wire has no channel binding: who can read a `hello` has its token. Off loopback use TLS.
+- The wire has no channel binding: who can read a `hello` has its token, and who can read the welcome of a pairing has the new one. Off loopback use TLS; `ui-wire/ws` signals when you do not.
 - The store is in memory: credentials do not outlive the image.
 - Who can read the store's memory finds digests. That of a token is of no use: a token is 256 random bits. That of a live code is worth the code: 40 bits can be searched within its two minutes, and a salt would not change that. It is dropped with the code.
 - A paired credential is not renewed. When it expires, pair again.
@@ -176,6 +176,15 @@ The system `ui-wire/ws` (package `ui-wire.ws`) carries the wire over a WebSocket
 - **The listener.** `make-wire-listener` takes `:host` (`"127.0.0.1"`), `:port` (0, a free one) and `:path` (`"/ws"`). Each accepted socket becomes a `wire-connection`, and `:on-accept` is called with it before the handshake is answered, so it has to return soon. When it signals, that socket is closed, its client gets a 500 and the listener serves on. The default is `wire-serve`, for a run with a loop. For a run stepped by hand, pass a function that keeps the connection, and `wire-pump` it. A stopped listener can be started again; with port 0 it gets another free port. `with-wire-listener` starts and stops one around a body.
 - **Hosts.** `:hosts` is every name the listener is reached by: strings such as `"shell.example"` or `"::1"`, without port, brackets or trailing dot, compared without case, or `:any`. A request for the wire path whose `Host` names another host is refused with 403, whatever its origin: that is what a page does whose name was rebound to this machine (DNS rebinding). A request without `Host` is judged by its origin alone. The default is `127.0.0.1`, `localhost`, `::1` and `:host` when `:host` is loopback, and otherwise `:host`. A wildcard address (`0.0.0.0`, `::`) is no name: a listener bound to one refuses every request that names a host until you give it `:hosts`. A list you give is the whole list. `wire-listener-hosts` reads it.
 - **Off loopback** the endpoint has to authenticate. Without `:authenticate` or `:credentials`, `make-wire-listener` signals `wire-listener-open` when `:host` or one of `:hosts` is anything but `localhost`, `127.x.x.x` or `::1`, or when `:hosts` is `:any`; `wire-listener-open-hosts` says which. The restart `continue` makes the listener anyway. The token travels in `hello`, not in a header or the URL.
+- **In clear.** The listener's own server speaks cleartext. When the endpoint has `:credentials` and `:host` or one of `:hosts` is not loopback, `start-wire-listener` (and so `with-wire-listener`) signals `wire-listener-cleartext`, a `wire-error` with the reason `:cleartext`, before anything is bound and at each opening; `wire-listener-cleartext-hosts` says which hosts. Loopback is `localhost`, `127.x.x.x` and `::1`, by their spelling: no name is looked up, and a wildcard address (`0.0.0.0`, `::`) is off loopback, as is any other spelling of a loopback address (`127.1`, `0:0:0:0:0:0:0:1`, `::ffff:127.0.0.1`). The restart `continue` listens all the same. It is for a proxy that ends TLS in front of the listener, best one on the same machine with the listener on `127.0.0.1`, the public name in `:hosts` and the proxy passing `Host` on:
+
+  ```lisp
+  (handler-bind ((ui-wire.ws:wire-listener-cleartext #'continue))   ; TLS ends at the proxy
+    (ui-wire.ws:start-wire-listener
+     (ui-wire.ws:make-wire-listener *endpoint* :port 7000 :hosts '("shell.example"))))
+  ```
+
+  Nothing is signalled for a listener that is only mounted (`wire-listener-app`): the server is yours, so see that it has TLS. Nor for an endpoint with only `:authenticate`, which starts as it always did, off loopback too: the wire does not know what your function checks. If that is a secret, it needs TLS as much.
 - **Origins.** Any page open in a browser can dial a listener on loopback, so the listener looks at `Origin`. It admits a request without one (not a browser), the page's own origin (`http://` or `https://` plus the request's `Host`, when that is one of the hosts above), and the origins in `:origins`, a list of strings such as `"https://shell.example"` or `:any`. Every other origin gets a 403, `null` and a repeated `Origin` included. The 403 names the rule; the rules are a policy-protocol policy.
 - **Wrong arguments.** An origin is `scheme://host` or `scheme://host:port`, with no path, query or slash at the end. `:path` begins with `/`. Anything else could never match, so it is a `type-error` with the restart `store-value`.
 - **Other paths: `:app`.** A plain request for the wire path is answered 426, and a client that offers only other subprotocols 400. Every other path goes to `:app`, a Clack app; without one the answer is 404. The listener does not check `Host` for `:app`: an app beside a loopback listener should do that itself, or a rebound page can read what it serves.
