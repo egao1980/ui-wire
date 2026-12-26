@@ -152,6 +152,7 @@
   :components ((:file "package")
                (:file "ws-channel-test")
                (:file "ws-listener-test")
+               (:file "ws-cleartext-test")
                (:file "ws-review-test")
                (:file "ws-session-test"))
   :perform (test-op (o c)

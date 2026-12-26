@@ -20,3 +20,17 @@ endpoint that takes each hello's own claim. Restart CONTINUE makes the listener 
                (format stream "ui-wire: a listener on ~A can be reached from the network, and its ~
                                endpoint has no :AUTHENTICATE: whoever dials is believed."
                        (if (eq hosts :any) "any host" (format nil "~{~A~^, ~}" hosts)))))))
+
+(define-condition wire-listener-cleartext (wire:wire-error)
+  ((hosts :initarg :hosts :reader wire-listener-cleartext-hosts
+          :documentation "The hosts off loopback, a list of strings, or :ANY."))
+  (:default-initargs :reason :cleartext)
+  (:documentation "A listener that speaks cleartext is about to listen on, or is known by, a host
+other machines can reach, in front of an endpoint with a credential store. A token in a hello,
+and the new one a pairing tells, can be read on the way. Restart CONTINUE listens anyway:
+that is for a listener behind a proxy that ends TLS.")
+  (:report (lambda (condition stream)
+             (let ((hosts (wire-listener-cleartext-hosts condition)))
+               (format stream "ui-wire: a listener on ~A speaks cleartext, and its endpoint has ~
+                               credentials: who can read the network reads its tokens. Use TLS."
+                       (if (eq hosts :any) "any host" (format nil "~{~S~^, ~}" hosts)))))))
