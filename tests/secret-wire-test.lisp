@@ -124,3 +124,92 @@
                                            (coerce leaks 'list))))
       (ok (kept-records logged) "the agent's change is logged")
       (ok (not (search "s3cret" (prin1-to-string (kept-records logged))))))))
+
+;;; ---- below a secret container (0.6.0, #20) ----
+
+(defclass vault () ()
+  (:documentation "The model is where the things are: :OPEN, in clear; :HIDDEN, two levels
+below a secret container; :UNMARKED, there, with the mark gone."))
+
+(defmethod ui:ui-init ((program vault)) :open)
+
+(defmethod ui:ui-update ((program vault) model message)
+  (if (member message '(:open :hidden :unmarked)) message model))
+
+(defmethod ui:ui-view ((program vault) place)
+  (let* ((s "s3cret")
+         (things (list (ui:text s :key (ui:run-key "t"))
+                       (ui:button s :on-click (list :pressed s) :key (ui:run-key "b"))
+                       (ui:kv-list (list (cons s s)) :key (ui:run-key "k"))
+                       (ui:card (ui:heading s :key "h") :title s :footer s :key (ui:run-key "c"))
+                       (ui:text-input "p" :label s :value s :placeholder s :on-change :typed
+                                          :key (ui:run-key "p"))
+                       (ui:radio-group "r" (list (cons "a" s) (cons "b" "B")) :legend s :value "a"
+                                                                              :on-change :picked :key (ui:run-key "r"))
+                       (ui:checkbox "x" :label "X" :checked t :on-change :ticked
+                                        :key (ui:run-key "x")))))
+    (ui:window (list (ui:stack (and (eq place :open) things) :key "open")
+                     (ui:stack (ui:stack (and (not (eq place :open)) things) :key "i")
+                               :key "v" :a11y (and (not (eq place :unmarked)) '(:secret t))))
+               :key "w")))
+
+(deftest no-byte-below-a-secret-container-leaves-the-run
+  (let* ((run (hl:make-headless-ui (make-instance 'vault)))
+         (endpoint (wire:make-wire-endpoint run))
+         (sent (make-array 0 :adjustable t :fill-pointer t))
+         (ada (wire:make-wire-view :principal "Ada" :reports '((:change . :value))))
+         (bo (wire:make-wire-view :principal "Bo" :reports '((:change . :value))))
+         (links '()))
+    (flet ((all ()
+             (loop repeat 3
+                   do (loop for (connection . view) in links do (settle run connection view))))
+           (join (view)
+             (multiple-value-bind (connection channel) (join-taped run endpoint view sent)
+               (push (cons connection view) links)
+               channel))
+           (inside (name) (list "w" "v" "i" (ui:run-key name)))
+           (leaks () (count-if (lambda (text) (search "s3cret" text)) sent)))
+      (unwind-protect
+           (let ((channel (join ada)))
+             (join bo)
+             (all)
+             (ok (plusp (leaks)) "in the open it is sent")
+             (testing "the nodes move while a view is away"
+               (wire:channel-close channel)
+               (settle run (car (second links)) ada)
+               (setf links (list (first links))
+                     (fill-pointer sent) 0)
+               (ui:ui-send :hidden run)
+               (all)
+               (ok (plusp (length sent)))
+               (ok (zerop (leaks)) "the frame of the move")
+               (join ada)
+               (all)
+               (ok (zerop (leaks)) "the frames of the return")
+               (dolist (view (list ada bo))
+                 (ok (not (search "s3cret" (prin1-to-string (wire:wire-view-tree view))))
+                     "what the view had is gone")
+                 (ok (null (prop (wire:wire-view-tree view) (inside "x") :checked)))))
+             (testing "typed and picked below it"
+               (wire:wire-view-fire ada (inside "p") :change "s3cret-1")
+               (wire:wire-view-fire ada (inside "r") :change "b")
+               (wire:wire-view-note ada (inside "p") '(:value "s3cret-1"))
+               (all)
+               (ok (every (lambda (result) (eq :applied (getf result :status)))
+                          (wire:wire-view-results ada))))
+             (testing "a new view, and the hand-off to it"
+               (let ((cy (wire:make-wire-view :principal "Cy" :reports '((:change . :value)))))
+                 (join cy)
+                 (ui:ui-hand-off run (wire:wire-view-id ada) (wire:wire-view-id cy))
+                 (all)))
+             (ok (zerop (leaks)))
+             (ui:ui-send :unmarked run)
+             (all)
+             (ok (equal "s3cret" (prop (wire:wire-view-tree bo) (inside "t") :string))
+                 "told again when the mark goes")
+             (setf (fill-pointer sent) 0)
+             (ui:ui-send :hidden run)
+             (all)
+             (ok (plusp (length sent)))
+             (ok (zerop (leaks)) "the mark comes back, on a container"))
+        (stop run)))))
