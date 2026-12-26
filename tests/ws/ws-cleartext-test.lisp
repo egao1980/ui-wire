@@ -5,8 +5,10 @@
 ;;; it was asked to serve, so nothing listens on the network, also when a signal is missing.
 
 (defclass noting-backend (server:http-server-backend)
-  ((hosts :initform '() :accessor served-hosts))
-  (:documentation "A backend whose servers bind nothing. SERVED-HOSTS: the host of each start."))
+  ((hosts :initform '() :accessor served-hosts)
+   (on-stop :initform (constantly nil) :accessor on-stop))
+  (:documentation "A backend whose servers bind nothing. SERVED-HOSTS: the host of each start.
+ON-STOP: called by each stop while the server still runs."))
 
 (defclass noting-server (server:http-server)
   ((backend :initarg :backend :reader noting-server-backend)
@@ -24,6 +26,7 @@
 
 (defmethod server:stop ((server noting-server) &key soft)
   (declare (ignore soft))
+  (funcall (on-stop (noting-server-backend server)))
   (setf (noted-running server) nil)
   server)
 
@@ -63,6 +66,14 @@ that binds nothing. OPTIONS: more keys of MAKE-WIRE-ENDPOINT."
   (with-store-endpoint (endpoint backend)
     (ok (eq :started (signalled-hosts (wws:make-wire-listener endpoint :host host))))
     (ok (equal (list host) (served-hosts backend)))))
+
+(deftest digits-of-another-script-are-no-loopback-address
+  (with-store-endpoint (endpoint backend)
+    (dolist (host (list (format nil "127.0.0.~C" (code-char #x661)) ; Arabic-Indic one
+                        (format nil "~{~C~}.0.0.1"                  ; fullwidth 127
+                                (mapcar #'code-char '(#xFF11 #xFF12 #xFF17)))))
+      (ok (equal (list host) (signalled-hosts (wws:make-wire-listener endpoint :host host)))))
+    (ok (null (served-hosts backend)))))
 
 (deftest a-name-off-loopback-counts-as-the-address-does
   ;; What a proxy on this machine makes reachable is bound to loopback and known by its name.
@@ -113,11 +124,34 @@ that binds nothing. OPTIONS: more keys of MAKE-WIRE-ENDPOINT."
         (ok (wws:wire-listener-running-p listener)))
       (wws:stop-wire-listener listener))))
 
+(deftest a-start-that-waits-for-a-stop-asks-too
+  ;; It finds the listener running, and by the time it may work the listener has stopped.
+  (with-store-endpoint (endpoint backend)
+    (let* ((listener (wws:make-wire-listener endpoint :host "0.0.0.0"))
+           (stopping nil) (go-on nil) (outcome nil))
+      (handler-bind ((wws:wire-listener-cleartext #'continue))
+        (wws:start-wire-listener listener))
+      (setf (on-stop backend) (lambda ()
+                                (setf stopping t)
+                                (eventually (lambda () go-on))))
+      (let ((stopper (bt:make-thread (lambda () (wws:stop-wire-listener listener))))
+            (starter nil))
+        (ok (eventually (lambda () stopping)))
+        (setf starter (bt:make-thread (lambda () (setf outcome (signalled-hosts listener)))))
+        (sleep 0.2)
+        (ok (null outcome) "the start waits for the stop")
+        (setf go-on t)
+        (bt:join-thread stopper)
+        (bt:join-thread starter))
+      (ok (equal '("0.0.0.0") outcome))
+      (ok (eql 1 (length (served-hosts backend))))
+      (ok (not (wws:wire-listener-running-p listener))))))
+
 (deftest a-body-does-not-run-in-clear-unasked
   (with-store-endpoint (endpoint backend)
     (let ((ran nil))
       (ok (signals (wws:with-wire-listener (listener endpoint :host "0.0.0.0")
-                     (setf ran t))
+                     (setf ran (wws:wire-listener-url listener)))
                    'wws:wire-listener-cleartext))
       (ok (not ran))
       (ok (null (served-hosts backend))))))
