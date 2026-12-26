@@ -201,10 +201,26 @@ any ack, NIL and NIL for a view ENDPOINT did not attach or that was given up."
 (defmethod end-limit ((connection wire-connection))
   (endpoint-max-message-size (connection-endpoint connection)))
 
+(defun warn-of-fault (channel operation condition)
+  "A dropped link (WIRE-CHANNEL-CLOSED, a STREAM-ERROR) is no news. Another error is a
+fault of the channel class: warn, and leave its report out, which may quote a message."
+  (unless (typep condition '(or wire-channel-closed stream-error))
+    (warn "ui-wire: ~S on a ~S signalled ~S, so the channel counts as closed. The report ~
+           of that error is not shown here: it may quote a message."
+          operation (type-of channel) (type-of condition))))
+
+(defmacro with-link ((channel operation failed) &body body)
+  "The value of BODY, which calls OPERATION on CHANNEL, or FAILED when it signals an error."
+  (let ((condition (gensym "CONDITION")))
+    `(handler-case (progn ,@body)
+       (error (,condition)
+         (warn-of-fault ,channel ',operation ,condition)
+         ,failed))))
+
 (defun hang-up (channel)
   "Close CHANNEL. A channel that fails to close is as good as closed."
-  (handler-case (channel-close channel)
-    (error () nil))
+  (with-link (channel channel-close nil)
+    (channel-close channel))
   nil)
 
 (defun shut (connection)
@@ -221,12 +237,14 @@ any ack, NIL and NIL for a view ENDPOINT did not attach or that was given up."
 
 (defun send-outbox (connection)
   "Send what waits, in order. False when a send failed."
-  (bordeaux-threads:with-lock-held ((connection-lock connection))
-    (let ((texts (reverse (connection-outbox connection))))
-      (setf (connection-outbox connection) '())
-      (handler-case (dolist (text texts t)
-                      (channel-send (connection-channel connection) text))
-        (error () nil)))))
+  (let ((channel (connection-channel connection)))
+    ;; The lock inside: a warning is signalled without it.
+    (with-link (channel channel-send nil)
+      (bordeaux-threads:with-lock-held ((connection-lock connection))
+        (let ((texts (reverse (connection-outbox connection))))
+          (setf (connection-outbox connection) '())
+          (dolist (text texts t)
+            (channel-send channel text)))))))
 
 (defun flush (connection)
   "Send what CONNECTION has to say, and close it when that was the last of it. A send
@@ -739,8 +757,8 @@ is left out: NIL would say that the value is NIL."
 
 (defun hear (channel &optional (timeout 0))
   "The next text of CHANNEL, NIL or :EOF. A channel that fails to read is at its end."
-  (handler-case (channel-receive channel :timeout timeout)
-    (error () :eof)))
+  (with-link (channel channel-receive :eof)
+    (channel-receive channel :timeout timeout)))
 
 (defun listening-p (connection)
   (not (or (eq (connection-state connection) :closed) (connection-closing connection))))

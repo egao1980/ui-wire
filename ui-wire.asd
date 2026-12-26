@@ -1,5 +1,5 @@
 (defsystem "ui-wire"
-  :version "0.4.0"
+  :version "0.4.1"
   :description "The versioned wire between a ui-protocol run and a view that is not Lisp or not in the same image: messages, their JSON encoding, at-most-once events with acknowledgements, resync, credentials and pairing, and a conformance suite for both ends (slice UW)"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -119,7 +119,7 @@
 ;;; The wire over a WebSocket (ui-wire#3; cl-stack ui.md, "ui-wire/ws contract").
 ;;; The component list is a skeleton: add files after the package.
 (defsystem "ui-wire/ws"
-  :version "0.4.0"
+  :version "0.4.1"
   :description "ui-wire over a WebSocket: a wire-channel on a ws-protocol connection, a dial for a view, a listener for an endpoint"
   :author "Nikolai Matiushev"
   :license "MIT"

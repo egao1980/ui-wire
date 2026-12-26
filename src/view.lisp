@@ -143,8 +143,10 @@ is not decoded."
   "True when TEXT went out. A send that fails ends the channel."
   (let ((channel (view-channel view)))
     (and channel
-         (handler-case (progn (channel-send channel text) t)
-           (error () (hang-up channel))))))
+         (or (with-link (channel channel-send nil)
+               (channel-send channel text)
+               t)
+             (hang-up channel)))))
 
 (defmethod say ((view wire-view) message)
   (send-text view (encode-message message)))
