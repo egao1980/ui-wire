@@ -168,8 +168,9 @@ default WIRE-SERVE is for a run with a loop; for a run stepped by hand keep the 
 and WIRE-PUMP it. BACKEND: a ws-protocol backend.
 
 The server speaks cleartext; for wss mount WIRE-LISTENER-APP in a server with TLS. When
-HOST or one of HOSTS is not loopback and ENDPOINT has no :AUTHENTICATE, WIRE-LISTENER-OPEN is
-signalled; CONTINUE makes the listener anyway."
+HOST or one of HOSTS is not loopback and ENDPOINT has neither :AUTHENTICATE nor :CREDENTIALS,
+WIRE-LISTENER-OPEN is signalled; CONTINUE makes the listener anyway. With :CREDENTIALS it is
+START-WIRE-LISTENER that signals, WIRE-LISTENER-CLEARTEXT."
   (check-type host string)
   (check-type port (integer 0 65535))
   (check-type path (satisfies wire-path-p) "a path that begins with a slash")
@@ -188,10 +189,24 @@ signalled; CONTINUE makes the listener anyway."
       (setf (listener-app listener) (lambda (env) (answer listener env)))
       listener)))
 
+(defun check-cleartext (listener)
+  "Signal WIRE-LISTENER-CLEARTEXT when LISTENER's own server, which speaks cleartext, would
+carry the tokens of a credential store where others can read them."
+  (let ((open (open-hosts (listener-host listener) (wire-listener-hosts listener))))
+    (when (and open (wire:wire-endpoint-credentials (wire-listener-endpoint listener)))
+      (cerror "Listen in cleartext anyway." 'wire-listener-cleartext :hosts open))))
+
 (defun start-wire-listener (listener)
   "Bind and listen. Returns LISTENER. One that runs is left as it is; one that was stopped
 starts again, with port 0 on another free port. A port that cannot be bound is
-http-server-protocol's HTTP-SERVER-BIND-ERROR, and LISTENER is as it was."
+http-server-protocol's HTTP-SERVER-BIND-ERROR, and LISTENER is as it was.
+
+When the host or one of the hosts of LISTENER is not loopback and its endpoint has a
+credential store, WIRE-LISTENER-CLEARTEXT is signalled before anything is bound, at each
+opening; CONTINUE listens anyway, for a listener behind a proxy that ends TLS."
+  ;; Not under the lock: a handler may take its time, or stop LISTENER.
+  (unless (wire-listener-running-p listener)
+    (check-cleartext listener))
   (bt2:with-lock-held ((listener-lifecycle listener))
     ;; The app accepts before the server listens.
     (let ((was-stopped (bt2:with-lock-held ((listener-lock listener))
