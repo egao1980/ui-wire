@@ -4,7 +4,7 @@ The versioned wire between a [ui-protocol](https://github.com/egao1980/ui-protoc
 
 Contract: [ui.md, UW contract](https://github.com/egao1980/cl-stack/blob/main/docs/capabilities/ui.md#uw-contract).
 
-**Status:** 0.4.0. The run end speaks wire version 1.1 (credentials and pairing) and serves ends of 1.0; the view end speaks 1.0. The channels (memory, streams, WebSocket) and the conformance suite, whose scripts are those of 1.0, are built and pass their tests.
+**Status:** 0.4.1. The run end speaks wire version 1.1 (credentials and pairing) and serves ends of 1.0; the view end speaks 1.0. The channels (memory, streams, WebSocket) and the conformance suite, whose scripts are those of 1.0, are built and pass their tests.
 
 ## What the wire is
 
@@ -70,7 +70,7 @@ A run behind an endpoint, and a view that knows it only through a channel:
 ```
 
 - **The run end.** `wire-pump` belongs on the UI thread. A run with a loop uses `wire-serve` instead: one reader thread per connection that hands every message to the run; a channel that drops leaves the view away. An endpoint that faces a network needs `:credentials` (below) or `:authenticate`, a function of the hello that returns a principal, a name, `T` or NIL. With neither every claim is believed.
-- **Channels.** `make-memory-channel-pair` (one image) and `make-stream-channel` (JSON Lines over two character streams, which it closes). Another transport is a subclass of `wire-channel` with methods on `channel-send`, `channel-receive`, `channel-close` and `channel-open-p`. `channel-send` runs on the UI thread: a channel that can block has to buffer.
+- **Channels.** `make-memory-channel-pair` (one image) and `make-stream-channel` (JSON Lines over two character streams, which it closes). Another transport is a subclass of `wire-channel` with methods on `channel-send`, `channel-receive`, `channel-close` and `channel-open-p`. `channel-send` runs on the UI thread: a channel that can block has to buffer. A dropped link is a `wire-channel-closed` or a `stream-error`; any other error of a method ends the channel too, and is told as a warning with the operation, the class and the type of the error (0.4.1). The text of the error is not in it: it may quote a message.
 - **Bounds.** `make-wire-endpoint` and `make-wire-view` take `:max-message-size`, the characters of one inbound message, and `make-stream-channel` takes `:max-line-length`. Both default to 1048576; `NIL` is no bound. A longer message or line is malformed: refused in the handshake, answered with `error malformed` afterwards. It is not decoded, and the rest of a long line is not kept. A `$int` of more than 4300 characters is malformed too (`json-protocol:*json-max-number-length*` when that is set).
 - **A value with no wire form** is the program's error, signalled where the run commits. A peer that asks for the same value later (an attach, a return, `resync`) gets the frame with `null` in its place, and a refusal leaves `current` out.
 - **Admission.** What an end does with a message in a state is a logic-protocol rule set. `(wire-admission-rules)` returns it and `:admission-rules` takes it with your own rules added; `(wire-admission-table)` shows it resolved.

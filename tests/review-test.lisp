@@ -406,3 +406,85 @@ value of the input is (1 #<hash table>); its endpoint; the connection; the peer'
       (let ((json:*json-max-number-length* nil))
         (ok (integerp (int 4300)))
         (ok (eq (reason (lambda () (int 4301))) :malformed))))))
+
+;;; ---- ui-wire#15: a fault of a channel class is told ----
+
+(defclass faulty (wire:wire-channel)
+  ((inner :initarg :inner :reader faulty-inner)
+   (operation :initarg :operation :reader faulty-operation :documentation "The one that fails.")
+   (fault :initarg :fault :reader faulty-fault :documentation "Called with the text to fail."))
+  (:documentation "A channel over INNER with one operation that signals."))
+
+(flet ((try (channel operation &optional (text ""))
+         (when (eq operation (faulty-operation channel))
+           (funcall (faulty-fault channel) text))))
+  (defmethod wire:channel-send ((channel faulty) text)
+    (try channel :send text)
+    (wire:channel-send (faulty-inner channel) text))
+  (defmethod wire:channel-receive ((channel faulty) &key (timeout 0))
+    (try channel :receive)
+    (wire:channel-receive (faulty-inner channel) :timeout timeout))
+  (defmethod wire:channel-close ((channel faulty))
+    (wire:channel-close (faulty-inner channel))
+    (try channel :close))
+  (defmethod wire:channel-open-p ((channel faulty))
+    (wire:channel-open-p (faulty-inner channel))))
+
+(defun warnings-of (function)
+  "Call FUNCTION. The texts of the warnings it signalled, muffled."
+  (let ((texts '()))
+    (handler-bind ((warning (lambda (warning)
+                              (push (princ-to-string warning) texts)
+                              (muffle-warning warning))))
+      (funcall function))
+    (nreverse texts)))
+
+(defun warnings-of-connection (operation fault)
+  "The warnings of a connection whose channel has FAULT in OPERATION, from the hello to its
+end, and whether it is closed."
+  (with-run (run endpoint)
+    (multiple-value-bind (ours peer) (wire:make-memory-channel-pair)
+      (let ((connection (wire:wire-accept endpoint (make-instance 'faulty :inner ours :operation operation
+                                                                          :fault fault))))
+        (say peer '(:type :hello :versions (1) :principal "Ada"))
+        (values (warnings-of (lambda ()
+                               (turn run connection)
+                               (wire:channel-close peer)
+                               (turn run connection)))
+                (closed-p connection))))))
+
+(deftest-parametrize a-fault-of-a-channel-class-is-a-warning
+    ((operation name)
+     (:send "CHANNEL-SEND")
+     (:receive "CHANNEL-RECEIVE")
+     (:close "CHANNEL-CLOSE"))
+  (multiple-value-bind (warnings closed)
+      (warnings-of-connection operation (lambda (text) (error "no way to write ~A" text)))
+    (ok closed "the connection ends all the same")
+    (ok warnings)
+    (dolist (warning warnings)
+      (ok (and (search name warning) (search "FAULTY" warning) (search "SIMPLE-ERROR" warning))
+          "it names the operation, the class of the channel and the error")
+      (ok (not (search "no way" warning)) "but not the error's text, which has the message"))))
+
+(deftest-parametrize a-dropped-link-is-no-warning
+    ((operation condition)
+     (:send 'wire:wire-channel-closed)
+     (:send 'end-of-file)
+     (:receive 'end-of-file)
+     (:close 'end-of-file))
+  (multiple-value-bind (warnings closed)
+      (warnings-of-connection operation (lambda (text) (declare (ignore text)) (error condition)))
+    (ok closed)
+    (ok (null warnings) (format nil "~S" warnings))))
+
+(deftest a-fault-at-the-view-end-is-a-warning-too
+  (let* ((view (wire:make-wire-view))
+         (warnings (warnings-of
+                    (lambda ()
+                      (wire:wire-view-connect
+                       view (make-instance 'faulty :inner (wire:make-memory-channel-pair) :operation :send
+                                                   :fault (lambda (text) (error "no way to write ~A" text))))))))
+    (ok (eq (wire:wire-view-link view) :away))
+    (ok (= 1 (length warnings)))
+    (ok (search "CHANNEL-SEND" (first warnings)))))
