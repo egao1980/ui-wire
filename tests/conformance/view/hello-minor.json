@@ -1,0 +1,12 @@
+{
+  "name": "hello-minor",
+  "end": "view",
+  "about": "Wire 1.1. A view end that speaks 1.1 says so in minor, beside the majors. A run of 1.0 does not know the key and answers version 1.0: the view goes on as an end of 1.0.",
+  "setup": {"minor": 1, "token": "s3cret"},
+  "steps": [
+    {"expect": {"type": "hello", "versions": [1], "minor": 1, "token": "s3cret", "pairing": null}},
+    {"send": {"type": "welcome", "version": [1, 0], "run": "run-1", "view": 1, "class": "full", "commit": 1}},
+    {"expect-none": true},
+    {"state": {"link": "connected", "view": 1}}
+  ]
+}

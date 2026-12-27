@@ -1,0 +1,12 @@
+{
+  "name": "pairing-refused",
+  "end": "view",
+  "about": "Wire 1.1. A code that is not accepted leaves the view detached; it sends nothing more on its own.",
+  "setup": {"minor": 1, "pairing": "K7QX-2M9D"},
+  "steps": [
+    {"expect": {"type": "hello", "minor": 1, "pairing": "K7QX-2M9D"}},
+    {"send": {"type": "refused", "reason": "pairing", "text": "pairing: the code is not accepted"}},
+    {"expect-none": true},
+    {"state": {"link": "detached", "commit": null, "run": null}}
+  ]
+}

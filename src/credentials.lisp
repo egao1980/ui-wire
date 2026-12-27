@@ -211,15 +211,19 @@ restart CONTINUE (NIL is returned)."
 
 ;;; ---- Pairing codes ----
 
+(defun folded-code (text)
+  "TEXT as a code in it is compared: case, spaces and hyphens do not count; O is 0, I and L
+are 1."
+  (substitute #\1 #\L
+              (substitute #\1 #\I
+                          (substitute #\0 #\O
+                                      (string-upcase (remove #\- (remove #\Space text)))))))
+
 (defun entered-code (text)
-  "The eight characters of the code TEXT, as a person typed it, or NIL when it is none. Case,
-spaces and hyphens do not count; O is 0, I and L are 1."
+  "The eight characters of the code TEXT, as a person typed it, or NIL when it is none. See
+FOLDED-CODE."
   (when (stringp text)
-    (let ((characters (substitute #\1 #\L
-                                  (substitute #\1 #\I
-                                              (substitute #\0 #\O
-                                                          (string-upcase
-                                                           (remove #\- (remove #\Space text))))))))
+    (let ((characters (folded-code text)))
       (when (and (= (length characters) 8)
                  (every (lambda (character) (find character *code-alphabet*)) characters))
         characters))))

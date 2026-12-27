@@ -1,5 +1,5 @@
 (defsystem "ui-wire"
-  :version "0.6.0"
+  :version "0.7.0"
   :description "The versioned wire between a ui-protocol run and a view that is not Lisp or not in the same image: messages, their JSON encoding, at-most-once events with acknowledgements, resync, credentials and pairing, and a conformance suite for both ends (slice UW)"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -80,7 +80,18 @@
                                    (:static-file "new-run.json") (:static-file "no-echo.json")
                                    (:static-file "refused-version.json") (:static-file "reports.json")
                                    (:static-file "return-replay.json") (:static-file "tree-then-ops.json")
-                                   (:static-file "unknown-message.json")))))))
+                                   (:static-file "unknown-message.json")
+                                   ;; wire 1.1
+                                   (:static-file "credential-unasked.json")
+                                   (:static-file "hello-minor.json")
+                                   (:static-file "pairing.json")
+                                   (:static-file "pairing-no-credential.json")
+                                   (:static-file "pairing-once.json")
+                                   (:static-file "pairing-refused.json")
+                                   (:static-file "return-expired.json")
+                                   (:static-file "return-revoked.json")
+                                   (:static-file "session-expired.json")
+                                   (:static-file "session-revoked.json")))))))
 
 (defsystem "ui-wire/tests"
   :depends-on ("ui-wire" "ui-wire/conformance"
@@ -113,7 +124,9 @@
                (:file "pairing-test")
                (:file "attach-policy-test")
                (:file "pairing-review-test")
-               (:file "secret-wire-test"))
+               (:file "secret-wire-test")
+               ;; 0.7.0: the view end of wire 1.1.
+               (:file "view-pairing-test"))
   :perform (test-op (o c)
                     ;; RUN-SUITE, not RUN: ROVE:RUN calls LOAD-SYSTEM, a recursive OPERATE
                     ;; inside this perform. TEST-OP already loaded the system.
@@ -123,7 +136,7 @@
 ;;; The wire over a WebSocket (ui-wire#3; cl-stack ui.md, "ui-wire/ws contract").
 ;;; The component list is a skeleton: add files after the package.
 (defsystem "ui-wire/ws"
-  :version "0.6.0"
+  :version "0.7.0"
   :description "ui-wire over a WebSocket: a wire-channel on a ws-protocol connection, a dial for a view, a listener for an endpoint"
   :author "Nikolai Matiushev"
   :license "MIT"

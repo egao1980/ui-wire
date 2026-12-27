@@ -4,7 +4,7 @@ The versioned wire between a [ui-protocol](https://github.com/egao1980/ui-protoc
 
 Contract: [ui.md, UW contract](https://github.com/egao1980/cl-stack/blob/main/docs/capabilities/ui.md#uw-contract).
 
-**Status:** 0.5.0. The run end speaks wire version 1.1 (credentials and pairing) and serves ends of 1.0; the view end speaks 1.0. The channels (memory, streams, WebSocket) and the conformance suite, whose scripts are those of 1.0, are built and pass their tests.
+**Status:** 0.7.0. Both ends speak wire version 1.1 (credentials and pairing). The run end serves ends of 1.0; the view end is one of 1.0 unless it is given a pairing code or `:minor 1`. The channels (memory, streams, WebSocket) and the conformance suite, with scripts of 1.0 for both ends and of 1.1 for the view end, are built and pass their tests.
 
 ## What the wire is
 
@@ -78,7 +78,7 @@ A run behind an endpoint, and a view that knows it only through a channel:
   - A node that becomes secret, by a mark or a move, is cleared in the views that had it.
 - **A value with no wire form** is the program's error, signalled where the run commits. A peer that asks for the same value later (an attach, a return, `resync`) gets the frame with `null` in its place, and a refusal leaves `current` out.
 - **Admission.** What an end does with a message in a state is a logic-protocol rule set. `(wire-admission-rules)` returns it and `:admission-rules` takes it with your own rules added; `(wire-admission-table)` shows it resolved.
-- **Conditions.** All are `wire-error`s: `wire-encode-error` (`use-value`: another datum), `wire-decode-error` (`use-value` for an unknown symbol), `wire-channel-closed`, `wire-credential-error` (`continue` for an unknown credential, `use-value` for what is no code), and at the view end `wire-refused` (`continue`, or `use-value` with other versions). At the run end nothing a peer sends is signalled: it is answered.
+- **Conditions.** All are `wire-error`s: `wire-encode-error` (`use-value`: another datum), `wire-decode-error` (`use-value` for an unknown symbol), `wire-channel-closed`, `wire-credential-error` (`continue` for an unknown credential, `use-value` for what is no code, or no string), and at the view end `wire-refused` (`continue`, or `use-value` with other versions). At the run end nothing a peer sends is signalled: it is answered.
 
 ## Credentials and pairing (0.3.0, wire 1.1)
 
@@ -133,6 +133,22 @@ The code lives 120 seconds, works once and dies at the fifth failed try. A store
 
 **`pairing-url`.** `(ui-wire:pairing-url "http://127.0.0.1:8080/" code)` returns `http://127.0.0.1:8080/#pairing=K7QX-2M9D`, to open or to show as a QR code. A fragment is not sent to a server. Only a code may go there: anything else, which every token is, signals `wire-credential-error` (reason `:not-a-code`, restart `use-value`). The base has to be an `http` or `https` address with a host, no user or password and no fragment, else the reason is `:url`. A query is kept as it is: put no secret there.
 
+**The view end** (0.7.0). A `wire-view` is given the code as the person typed it, and pairs with its first hello:
+
+```lisp
+(defvar *phone* (ui-wire:make-wire-view :pairing "k7qx 2m9d"))
+;; connect and pump as any view; then
+(ui-wire:wire-view-link *phone*)              ; => :CONNECTED
+(ui-wire:wire-view-credential-life *phone*)   ; => 2592000, the seconds from the welcome, or NIL
+(ui-wire:wire-view-token *phone*)             ; the credential: its next hello says it
+```
+
+- A hello with a code says `minor` and `pairing` and no `token`, `view`, `run` or `commit`, whatever the view was made with. The credential of the welcome that answers it is the view's token from then on, so a link that drops comes back without the code. A `credential` in any other welcome is ignored.
+- A code is said on one channel only. When the channel drops before the answer the code may be spent: the view has neither code nor token, so make a new view with a new code. After a refusal of the version, `use-value` says hello again on the same channel, with the code: the run judged nothing.
+- A refused code signals `wire-refused` with the reason `:pairing`. A welcome without a credential leaves `wire-view-token` NIL: the run is of 1.0 or has no store, and the view did not pair.
+- `:minor 1` with a `:token` makes the view an end of 1.1, which is told why its credential is dead: `wire-refused` with the reason `:expired` or `:revoked` at a hello, link `:detached` with that `wire-view-detach-reason` in a session. Without it the view is an end of 1.0, as before, and is told `:token` and `:closed`.
+- Neither the code nor the token is in what the view or a condition prints: a refusal whose text repeats one loses its text. `wire-view-token` gives the token to the program, to keep where a preshared token may be kept (above).
+
 **An end of 1.0** sees nothing of this. The welcome is `[1,0]` to a hello without `minor`, with no new key; its `pairing` is not looked at; an expired or revoked token is refused with `token`; a session that ends with its credential is told `closed`.
 
 **With `:authenticate`.** The function is asked only about a hello the store does not decide: not about a code, nor about a token the store knows, dead or live. A view the function admitted is known by its principal only, so give your codes and credentials a `:principal`: one with none has the run's default, and so may take over a view the function admitted as the default.
@@ -157,7 +173,7 @@ The id of a rule that is a reason of the wire (`ended`, `token`, …) becomes th
 - Who can read the store's memory finds digests. That of a token is of no use: a token is 256 random bits. That of a live code is worth the code: 40 bits can be searched within its two minutes, and a salt would not change that. It is dropped with the code.
 - A paired credential is not renewed. When it expires, pair again.
 - Anyone who can dial can use up the five tries of a code. That denies a pairing and grants none.
-- `wire-view` is an end of 1.0: it can present a token, it cannot pair. No view end speaks 1.1 yet.
+- A view holds its token in memory as a string: who can read that memory has it.
 
 ## Over a WebSocket (`ui-wire/ws`)
 
@@ -203,7 +219,7 @@ Not built: `wss` in the listener's own server, which speaks cleartext (mount `wi
 
 - `protocol.json`: the version, the message table (each key in the order it is written), the reserved types, the reasons, and the admission table: what an end does with a message of a type in a state.
 - `run/*.json`: 25 scripts for an implementation of the **run end**. The suite plays the view.
-- `view/*.json`: 15 scripts for an implementation of the **view end**. The suite plays the run.
+- `view/*.json`: 25 scripts for an implementation of the **view end**. The suite plays the run. The ten whose `setup` has a `minor` are of wire 1.1; an end of 1.0 leaves them out.
 
 A script is `{"name", "end", "about", "setup", "steps"}`. Each step is one of:
 
@@ -246,6 +262,8 @@ Two programs take part. The **player** reads a script, plays the steps in order 
 | view | `class` | the view class, a name |
 | view | `principal` | a name string or `[kind, name]`, as in `hello` |
 | view | `token` | the `token` of its hello, a string |
+| view | `minor` | the minor of wire 1 the script is of, a number. The hello has to say it, so an end that speaks an earlier one leaves the script out. An end that always says its minor has nothing to do with the key |
+| view | `pairing` | the pairing code the person typed, a string. Its first hello says it |
 | view | `versions` | the majors it speaks, an array of numbers |
 | view | `reports` | `[[event, prop], …]`, two names each: `[["change", "value"]]` says that the first payload value of `change` is the new `value` of the node, so the view shows it at once. Without the key no event reports a prop |
 
@@ -310,7 +328,7 @@ A step never names `tree`. It names two things the player looks up in it:
 
 A key path is the array of keys from a root node down: `["w", "name"]` is the child `"name"` of the root `"w"`. Every other key of the step is a pattern for the member of the state with that name.
 
-**5. The report.** The player stops at the first step that fails. The end conforms to wire 1.0 when every script of its side passes.
+**5. The report.** The player stops at the first step that fails. The end conforms to wire 1.0 when every script of its side without a `minor` passes, and to 1.1 when those with `minor` 1 pass too. The scripts see the wire only. That a view shows neither its code nor its token, in a log, an error or its state, is a rule they cannot check: test it in the end's own language.
 
 In Lisp `(ui-wire.conformance:run-conformance-script pathname)` plays a script against the reference end, and `:harness` puts another end under test. `conformance-report-passed-p` says whether it passed; `conformance-report-failures` has `(:step N :expected E :got G)`, steps counted from 0. `G` is the message or the state as JSON. For an `expect` it is `NIL` when nothing came and `:CLOSED` when the channel is closed. It is a string, the text of the error, when a method of the harness signalled or the step is of no known kind.
 

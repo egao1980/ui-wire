@@ -32,13 +32,50 @@ are its node's when it was made: a new run finds the node by them."
 (defgeneric wire-view-refusal (view)
   (:documentation "The last REFUSED message as a plist, or NIL."))
 
+(defgeneric wire-view-credential-life (view)
+  (:documentation "The seconds the credential of a pairing lives, counted from the WELCOME that
+gave it; NIL when none did, or when it does not expire."))
+
+(defgeneric wire-view-detach-reason (view)
+  (:documentation "The reason of the LINK DETACHED that ended the last session, a keyword
+such as :CLOSED, :EXPIRED or :REVOKED; or NIL."))
+
+;;; ---- What a view does not tell ----
+
+(defstruct (secret (:constructor hide (text)) (:copier nil) (:predicate nil))
+  "A token or a pairing code. No printer shows its text."
+  (text "" :type string :read-only t))
+
+(defmethod print-object ((secret secret) stream)
+  (print-unreadable-object (secret stream :type t)))
+
+(defun secret-of (datum)
+  "DATUM, a string or NIL, kept as a SECRET or NIL. The report does not repeat it."
+  (loop until (typep datum '(or null string))
+        do (setf datum (restart-case (error 'wire-credential-error
+                                            :reason :not-a-string
+                                            :text "a token and a pairing code are strings")
+                         (use-value (other)
+                           :report "Use a string, or NIL for none."
+                           other)))
+        finally (return (and datum (hide datum)))))
+
 (defclass wire-view ()
   ((id :initarg :id :accessor view-id :reader wire-view-id
        :documentation "The view id: the one asked for, then the one the run gave.")
    (class :initarg :class :reader view-class)
    (root :initarg :root :reader view-root)
    (principal :initarg :principal :reader view-principal)
-   (token :initarg :token :reader view-token)
+   (token :initarg :token :accessor view-token
+          :documentation "The token of the next hello, a SECRET, or NIL.")
+   (minor :initarg :minor :reader view-minor
+          :documentation "The minor its hello says; 0 is not said.")
+   (code :initarg :code :accessor view-code
+         :documentation "The pairing code, a SECRET, until it is answered or its channel is gone.")
+   (asked-to-pair :initform nil :accessor view-asked-to-pair
+                  :documentation "True from a hello with a code to its answer.")
+   (credential-life :initform nil :accessor view-credential-life :reader wire-view-credential-life)
+   (detach-reason :initform nil :accessor view-detach-reason :reader wire-view-detach-reason)
    (versions :initarg :versions :accessor view-versions)
    (capabilities :initarg :capabilities :reader view-capabilities)
    (reports :initarg :reports :reader view-reports)
@@ -84,7 +121,8 @@ are its node's when it was made: a new run finds the node by them."
   (print-unreadable-object (view stream :type t :identity t)
     (format stream "~S ~(~A~)" (wire-view-id view) (wire-view-link view))))
 
-(defun make-wire-view (&key id (class :full) root principal token (versions '(1)) capabilities
+(defun make-wire-view (&key id (class :full) root principal token pairing
+                         (minor (if pairing 1 0)) (versions '(1)) capabilities
                          reports (admission-rules (wire-admission-rules))
                          (max-message-size *max-message-size*))
   "A view that speaks the wire, link :AWAY until WIRE-VIEW-CONNECT.
@@ -93,12 +131,30 @@ ID, CLASS, ROOT, PRINCIPAL, TOKEN, VERSIONS (majors) and CAPABILITIES (a plist) 
 its hello. REPORTS: an alist of an event and the prop whose value it reports, as
 ((:change . :value)). ADMISSION-RULES: see WIRE-ADMISSION-RULES. MAX-MESSAGE-SIZE: the
 characters an inbound message may have, NIL for any number; a longer one is malformed and
-is not decoded."
+is not decoded.
+
+MINOR: 1 makes it an end of wire 1.1, which is told that its credential is :EXPIRED or
+:REVOKED; 0, the default without PAIRING, an end of 1.0. PAIRING: a pairing code as the
+person typed it. The first hello says it and names no ID and no TOKEN; the credential of
+the welcome is the view's token from then on (WIRE-VIEW-TOKEN). A code is said on one
+channel only: a view whose channel drops before the answer has neither code nor token.
+
+A TOKEN or a PAIRING that is no string signals WIRE-CREDENTIAL-ERROR, reason :NOT-A-STRING,
+with the restart USE-VALUE."
   (check-type max-message-size size-limit)
-  (make-instance 'wire-view :id id :class class :root root :principal principal :token token
-                            :versions versions :capabilities capabilities :reports reports
-                            :program (admission-program :view admission-rules)
-                            :max-message-size max-message-size))
+  (check-type minor (integer 0 1))
+  (let ((code (secret-of pairing)))
+    (make-instance 'wire-view :id id :class class :root root :principal principal
+                              :token (secret-of token) :code code :minor (if code 1 minor)
+                              :versions versions :capabilities capabilities :reports reports
+                              :program (admission-program :view admission-rules)
+                              :max-message-size max-message-size)))
+
+(defun wire-view-token (view)
+  "The token the next hello of VIEW says, or NIL: the one it was made with, or the credential
+of its pairing. It is the program's to keep: not on a command line, in a URL or in a log."
+  (let ((token (view-token view)))
+    (and token (secret-text token))))
 
 ;;; ---- What the view shows ----
 
@@ -177,24 +233,39 @@ is not decoded."
     (error 'wire-error :reason :detached :text "the view is given up on")))
 
 (defun say-hello (view)
-  (setf (view-link view) :connecting)
-  (unless (say view (list :type :hello
-                          :versions (view-versions view)
-                          :view (wire-view-id view)
-                          :class (view-class view)
-                          :root (view-root view)
-                          :principal (view-principal view)
-                          :commit (wire-view-commit view)
-                          :run (wire-view-run-id view)
-                          :token (view-token view)
-                          :capabilities (view-capabilities view)))
-    (go-away view)))
+  "A hello with a code names no token, view, run or commit: the code decides alone."
+  (let ((code (view-code view)))
+    (setf (view-link view) :connecting
+          (view-detach-reason view) nil
+          (view-asked-to-pair view) (and code t))
+    (when code (setf (view-token view) nil))
+    (unless (say view (append (list :type :hello
+                                    :versions (view-versions view)
+                                    :class (view-class view)
+                                    :root (view-root view)
+                                    :principal (view-principal view)
+                                    :capabilities (view-capabilities view)
+                                    :minor (and (plusp (view-minor view)) (view-minor view)))
+                              (if code
+                                  (list :pairing (secret-text code))
+                                  (list :view (wire-view-id view)
+                                        :commit (wire-view-commit view)
+                                        :run (wire-view-run-id view)
+                                        :token (wire-view-token view)))))
+      (go-away view))))
+
+(defun forget-code (view)
+  "The code of VIEW is answered, or was said on a channel that is gone: it may be spent."
+  (setf (view-code view) nil
+        (view-asked-to-pair view) nil))
 
 (defun wire-view-connect (view channel)
   "Say hello on CHANNEL, with the id, the commit and the run id VIEW has; link :CONNECTING.
-A channel it still had is closed. A detached view signals WIRE-ERROR, reason :DETACHED."
+A channel it still had is closed. A detached view signals WIRE-ERROR, reason :DETACHED.
+The pairing code of a view goes on its first channel only."
   (check-attached view)
   (go-away view)
+  (when (view-asked-to-pair view) (forget-code view))
   (setf (view-channel view) channel)
   (say-hello view)
   view)
@@ -404,7 +475,14 @@ one that waits goes to the node of the same class at its key path."
 ;;; ---- The other messages ----
 
 (defmethod handle-message ((view wire-view) (type (eql :welcome)) message)
-  (destructuring-bind (&key run ((:view id)) version &allow-other-keys) message
+  (destructuring-bind (&key run ((:view id)) version credential expires &allow-other-keys)
+      message
+    ;; A credential that answers no code is none of the view's.
+    (when (view-asked-to-pair view)
+      (when credential
+        (setf (view-token view) (hide credential)
+              (view-credential-life view) expires))
+      (forget-code view))
     (when (and (wire-view-run-id view) (string/= run (wire-view-run-id view)))
       (setf (view-moved view) t
             (view-commit view) nil))
@@ -413,7 +491,22 @@ one that waits goes to the node of the same class at its key path."
           (view-version view) version
           (view-link view) :connected)))
 
+(defun repeats-secret-p (view text)
+  "True when TEXT has the token or the code of VIEW in it, a code in any spelling."
+  (flet ((holds-p (part whole) (and (plusp (length part)) (search part whole) t)))
+    (let ((token (view-token view))
+          (code (view-code view)))
+      (or (and token (holds-p (secret-text token) text))
+          (and code (holds-p (folded-code (secret-text code)) (folded-code text)))))))
+
 (defmethod handle-message ((view wire-view) (type (eql :refused)) message)
+  ;; The text goes into a condition, and from there into a log: not with a secret in it.
+  (let ((text (getf message :text)))
+    (when (and text (repeats-secret-p view text))
+      (setf message (copy-list message))
+      (remf message :text)))
+  ;; A run that refuses the version has judged nothing: the code is not spent.
+  (unless (eq (getf message :reason) :version) (forget-code view))
   (setf (view-link view) :detached
         (view-refusal view) message
         (view-refused view) t))
@@ -422,8 +515,8 @@ one that waits goes to the node of the same class at its key path."
   (dolist (result (getf message :results)) (take-result view result)))
 
 (defmethod handle-message ((view wire-view) (type (eql :link)) message)
-  (declare (ignore message))
-  (setf (view-link view) :detached))
+  (setf (view-link view) :detached
+        (view-detach-reason view) (getf message :reason)))
 
 (defmethod handle-message ((view wire-view) (type (eql :restoration)) message)
   (setf (view-restoration view) (getf message :entries)))

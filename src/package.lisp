@@ -42,4 +42,4 @@ Contract: cl-stack docs/capabilities/ui.md, section UW contract.")
    #:credential-issued #:credential-expires #:credential-revoked-p #:credential-state
    #:issue-pairing-code #:pairing-code-live-p #:revoke-pairing-code #:pairing-url
    #:wire-credential-error
-   #:wire-attach-policy #:wire-endpoint-credentials #:wire-connection-credential))
+   #:wire-attach-policy #:wire-endpoint-credentials #:wire-connection-credential #:wire-view-token #:wire-view-credential-life #:wire-view-detach-reason))
