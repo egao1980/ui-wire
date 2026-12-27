@@ -59,7 +59,7 @@
 (deftest the-resolved-table-is-the-contracts
   (let ((table (wire:wire-admission-table))
         (expected (expected-table)))
-    (ok (= (length table) 119) "2 ends, 7 states, 15 types and :unknown and :malformed")
+    (ok (= (length table) 126) "2 ends, 7 states, 16 types and :unknown and :malformed")
     (ok (equal table expected))
     (loop for row in table
           for want in expected
@@ -96,7 +96,7 @@
   (let ((table (wire:wire-admission-table (cons *pings-are-dropped* (wire:wire-admission-rules)))))
     (ok (find '(:run :attached :ping :drop nil) table :test #'equal))
     (ok (find '(:run :attached :pong :handle nil) table :test #'equal) "the other rows stay")
-    (ok (= (length table) 119))))
+    (ok (= (length table) 126))))
 
 (deftest an-endpoint-follows-the-rules-it-was-given
   (with-run (run endpoint :admission-rules (cons *pings-are-dropped* (wire:wire-admission-rules)))

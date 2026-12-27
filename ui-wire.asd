@@ -1,5 +1,5 @@
 (defsystem "ui-wire"
-  :version "0.12.0"
+  :version "0.13.0"
   :description "The versioned wire between a ui-protocol run and a view that is not Lisp or not in the same image: messages, their JSON encoding, at-most-once events with acknowledgements, resync, credentials and pairing, and a conformance suite for both ends (slice UW)"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -78,6 +78,15 @@
                                                  (:static-file "classes.json") (:static-file "drop-source.json")
                                                  (:static-file "drop-source-new-run.json")
                                                  (:static-file "drop-source-older.json")))))
+                         (:module "1.3"
+                          :components ((:module "run"
+                                        :components ((:static-file "layout.json") (:static-file "layout-older.json")
+                                                     (:static-file "layout-resync.json") (:static-file "layout-return.json")
+                                                     (:static-file "layout-slow.json")))
+                                       (:module "view"
+                                        :components ((:static-file "layout.json") (:static-file "layout-frames.json")
+                                                     (:static-file "layout-malformed.json") (:static-file "layout-older.json")
+                                                     (:static-file "layout-unknown.json")))))
                          (:module "run"
                           :components
                                   ((:static-file "ack-watermark.json") (:static-file "at-most-once.json")
@@ -133,7 +142,7 @@
   :depends-on ("ui-wire" "ui-wire/conformance"
                "ui-wire/sessions"
                (:version "ui-protocol" "0.26.0") "ui-protocol/headless" "ui-protocol/gallery"
-               (:version "ui-layout" "0.5.0") "ui-layout/gallery"
+               (:version "ui-layout" "0.7.0") "ui-layout/gallery"
                (:version "json-protocol" "0.17.0")
                (:version "logic-protocol" "0.8.1")
                (:version "policy-protocol" "0.8.1")
@@ -173,6 +182,7 @@
                (:file "return-test")
                (:file "notes-test")
                (:file "fact-limits-test")
+               (:file "layout-test")
                (:static-file "older-ends.txt"))
   :perform (test-op (o c)
                     ;; RUN-SUITE, not RUN: ROVE:RUN calls LOAD-SYSTEM, a recursive OPERATE

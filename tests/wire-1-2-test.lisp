@@ -40,7 +40,7 @@
     (ok (null (wire:wire-view-asset-url view "logo")))))
 
 (deftest what-is-no-minor
-  (ok (signals (setf *sink* (wire:make-wire-view :minor 3)) 'type-error)))
+  (ok (signals (setf *sink* (wire:make-wire-view :minor 4)) 'type-error)))
 
 ;;; ---- Pairing and credentials on a channel of 1.2 ----
 

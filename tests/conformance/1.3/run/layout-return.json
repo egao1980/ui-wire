@@ -1,0 +1,26 @@
+{
+  "name": "layout-return",
+  "end": "run",
+  "about": "A view that comes back is told every rectangle again, those that changed while it was away among them, and only after its first acknowledgement: the facts it says again are heard first.",
+  "steps": [
+    {"send": {"type": "hello", "versions": [1], "principal": "Ada", "minor": 3}},
+    {"expect": {"type": "welcome", "version": [1, 3], "run": {"$bind": "run"}, "view": 1, "commit": 1}},
+    {"expect": {"type": "frame", "kind": "tree", "commit": 1}},
+    {"send": {"type": "ack", "commit": 1, "results": 0}},
+    {"do": "layout", "rectangles": [[2, [0, 0, 100, 40]], [3, [0, 40, 100, 40]]]},
+    {"expect": {"type": "layout", "commit": 1}},
+    {"expect": {"type": "ping"}},
+    {"do": "break"},
+    {"do": "layout", "rectangles": [[3, [0, 40, 200, 40]]]},
+    {"do": "connect"},
+    {"send": {"type": "hello", "versions": [1], "principal": "Ada", "minor": 3, "view": 1, "run": {"$ref": "run"}, "commit": 1}},
+    {"expect": {"type": "welcome", "version": [1, 3], "view": 1, "commit": 1}},
+    {"expect": {"type": "frame", "commit": 1}},
+    {"send": {"type": "facts", "facts": [[{"$kw": "width"}, 200]]}},
+    {"expect-none": true},
+    {"send": {"type": "ack", "commit": 1, "results": 0}},
+    {"expect": {"type": "layout", "commit": 1, "rectangles": [[2, [0, 0, 100, 40]], [3, [0, 40, 200, 40]]]}},
+    {"expect": {"type": "ping"}},
+    {"expect-none": true}
+  ]
+}

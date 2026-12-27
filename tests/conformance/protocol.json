@@ -1,7 +1,7 @@
 {
   "wire": "ui-wire",
-  "version": [1, 2],
-  "about": "The wire between a ui-protocol run and a view outside its image, version 1.2. messages: the table of message types, each key in the order it is written. reserved: types a later minor may add; a 1.0 end answers them with error unknown-message. admission: [end, state, message, action, reason]: what an end does with an inbound message of a type (or unknown, or malformed text) in a state. reasons: the reason names 1.0 uses; a later minor may add more. minors: what each minor after 1.0 added: the keys of each message type (event: of an event in events) and the reason names. A run sends them only on a channel whose hello says that minor (hello minor).",
+  "version": [1, 3],
+  "about": "The wire between a ui-protocol run and a view outside its image, version 1.3. messages: the table of message types, each key in the order it is written. reserved: types a later minor may add; a 1.0 end answers them with error unknown-message. admission: [end, state, message, action, reason]: what an end does with an inbound message of a type (or unknown, or malformed text) in a state. reasons: the reason names 1.0 uses; a later minor may add more. minors: what each minor after 1.0 added: the message types, the keys of each message type (event: of an event in events) and the reason names. A run sends them only on a channel whose hello says that minor (hello minor).",
   "minors": {
     "1": {
       "keys": {"hello": ["minor", "pairing"], "welcome": ["credential", "expires"]},
@@ -9,6 +9,11 @@
     },
     "2": {
       "keys": {"welcome": ["assets"], "frame": ["classes"], "event": ["source"]},
+      "reasons": {}
+    },
+    "3": {
+      "messages": ["layout"],
+      "keys": {},
       "reasons": {}
     }
   },
@@ -24,6 +29,7 @@
     {"type": "frame", "direction": "to-view", "required": ["kind", "commit", "ops", "seen"], "optional": ["from", "keys", "rules", "classes"]},
     {"type": "results", "direction": "to-view", "required": ["results"], "optional": []},
     {"type": "link", "direction": "to-view", "required": ["link"], "optional": ["reason"]},
+    {"type": "layout", "direction": "to-view", "required": ["commit", "rectangles"], "optional": []},
     {"type": "restoration", "direction": "both", "required": ["entries"], "optional": ["replace"]},
     {"type": "ping", "direction": "both", "required": [], "optional": ["n"]},
     {"type": "pong", "direction": "both", "required": [], "optional": ["n"]},
@@ -48,6 +54,7 @@
     ["run", "handshake", "frame", "refuse", "not-attached"],
     ["run", "handshake", "results", "refuse", "not-attached"],
     ["run", "handshake", "link", "refuse", "not-attached"],
+    ["run", "handshake", "layout", "refuse", "not-attached"],
     ["run", "handshake", "restoration", "refuse", "not-attached"],
     ["run", "handshake", "ping", "refuse", "not-attached"],
     ["run", "handshake", "pong", "refuse", "not-attached"],
@@ -65,6 +72,7 @@
     ["run", "attached", "frame", "notice", "unknown-message"],
     ["run", "attached", "results", "notice", "unknown-message"],
     ["run", "attached", "link", "notice", "unknown-message"],
+    ["run", "attached", "layout", "notice", "unknown-message"],
     ["run", "attached", "restoration", "handle", null],
     ["run", "attached", "ping", "handle", null],
     ["run", "attached", "pong", "handle", null],
@@ -82,6 +90,7 @@
     ["run", "closed", "frame", "drop", null],
     ["run", "closed", "results", "drop", null],
     ["run", "closed", "link", "drop", null],
+    ["run", "closed", "layout", "drop", null],
     ["run", "closed", "restoration", "drop", null],
     ["run", "closed", "ping", "drop", null],
     ["run", "closed", "pong", "drop", null],
@@ -99,6 +108,7 @@
     ["view", "connecting", "frame", "drop", null],
     ["view", "connecting", "results", "drop", null],
     ["view", "connecting", "link", "drop", null],
+    ["view", "connecting", "layout", "drop", null],
     ["view", "connecting", "restoration", "drop", null],
     ["view", "connecting", "ping", "drop", null],
     ["view", "connecting", "pong", "drop", null],
@@ -116,6 +126,7 @@
     ["view", "connected", "frame", "handle", null],
     ["view", "connected", "results", "handle", null],
     ["view", "connected", "link", "handle", null],
+    ["view", "connected", "layout", "handle", null],
     ["view", "connected", "restoration", "handle", null],
     ["view", "connected", "ping", "handle", null],
     ["view", "connected", "pong", "handle", null],
@@ -133,6 +144,7 @@
     ["view", "away", "frame", "drop", null],
     ["view", "away", "results", "drop", null],
     ["view", "away", "link", "drop", null],
+    ["view", "away", "layout", "drop", null],
     ["view", "away", "restoration", "drop", null],
     ["view", "away", "ping", "drop", null],
     ["view", "away", "pong", "drop", null],
@@ -150,6 +162,7 @@
     ["view", "detached", "frame", "drop", null],
     ["view", "detached", "results", "drop", null],
     ["view", "detached", "link", "drop", null],
+    ["view", "detached", "layout", "drop", null],
     ["view", "detached", "restoration", "drop", null],
     ["view", "detached", "ping", "drop", null],
     ["view", "detached", "pong", "drop", null],

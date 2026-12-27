@@ -1,0 +1,26 @@
+{
+  "name": "layout-slow",
+  "end": "run",
+  "about": "One layout is on its way at a time, with a ping behind it. Until its pong the newer rectangles wait, and a newer one of a node takes the place of the older: the view is told the last ones, once.",
+  "steps": [
+    {"send": {"type": "hello", "versions": [1], "principal": "Ada", "minor": 3}},
+    {"expect": {"type": "welcome", "version": [1, 3], "run": {"$bind": "run"}, "view": 1, "commit": 1}},
+    {"expect": {"type": "frame", "kind": "tree", "commit": 1}},
+    {"send": {"type": "ack", "commit": 1, "results": 0}},
+    {"expect-none": true},
+    {"do": "layout", "rectangles": [[2, [0, 0, 100, 40]], [3, [0, 40, 100, 40]]]},
+    {"expect": {"type": "layout", "commit": 1, "rectangles": [[2, [0, 0, 100, 40]], [3, [0, 40, 100, 40]]]}},
+    {"expect": {"type": "ping", "n": {"$bind": "n"}}},
+    {"do": "layout", "rectangles": [[2, [0, 0, 110, 40]], [3, [0, 40, 110, 40]]]},
+    {"do": "layout", "rectangles": [[2, [0, 0, 120, 40]]]},
+    {"do": "layout", "rectangles": [[2, [0, 0, 130, 40]]]},
+    {"expect-none": true},
+    {"send": {"type": "pong"}},
+    {"expect-none": true},
+    {"send": {"type": "pong", "n": {"$ref": "n"}}},
+    {"expect": {"type": "layout", "commit": 1, "rectangles": [[3, [0, 40, 110, 40]], [2, [0, 0, 130, 40]]]}},
+    {"expect": {"type": "ping", "n": {"$bind": "n"}}},
+    {"send": {"type": "pong", "n": {"$ref": "n"}}},
+    {"expect-none": true}
+  ]
+}

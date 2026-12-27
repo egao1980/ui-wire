@@ -24,13 +24,35 @@
   ((run :accessor harness-run)
    (endpoint :accessor harness-endpoint)
    (connections :initform '() :accessor harness-connections)
-   (peer :initform nil :accessor harness-peer :documentation "The suite's end of the last channel."))
+   (peer :initform nil :accessor harness-peer :documentation "The suite's end of the last channel.")
+   (rectangles :initform '() :accessor harness-rectangles
+               :documentation "(HANDLE LEFT TOP WIDTH HEIGHT) of each node the scripts laid out."))
   (:documentation "The run end of this image under test: the conformance program on a
 headless run behind an endpoint."))
 
 (defun assets-datum (tree)
   "[[name, url], ...] for :ASSETS."
   (map 'list (lambda (row) (cons (elt row 0) (elt row 1))) tree))
+
+(defun send-rectangles (harness views rectangles)
+  "Tell VIEWS the RECTANGLES, for the tree as it is."
+  (dolist (view views)
+    (ui-wire:wire-send-layout (harness-endpoint harness) view
+                              (ui-protocol:ui-run-commit (harness-run harness)) rectangles)))
+
+(defun lay-out (harness rows)
+  "The program puts nodes elsewhere. ROWS: [[handle, [left, top, width, height]], ...]."
+  (let ((rectangles (map 'list (lambda (row) (cons (elt row 0) (coerce (elt row 1) 'list)))
+                         rows)))
+    (setf (harness-rectangles harness)
+          (append (remove-if (lambda (row) (assoc (first row) rectangles))
+                             (harness-rectangles harness))
+                  rectangles))
+    (send-rectangles harness
+                     (remove nil (mapcar #'ui-wire:wire-connection-view
+                                         (ui-wire:wire-endpoint-connections
+                                          (harness-endpoint harness))))
+                     rectangles)))
 
 (defun token-check (token)
   "An AUTHENTICATE that accepts a hello with TOKEN only, and takes its principal."
@@ -41,6 +63,8 @@ headless run behind an endpoint."))
 (defmethod initialize-instance :after ((harness run-harness) &key setup)
   (multiple-value-bind (run endpoint)
       (apply #'make-conformance-run
+             :after-turn (lambda (views)
+                           (send-rectangles harness views (harness-rectangles harness)))
              (setup-options setup `(("view-access" :view-access ,#'ui-wire:wire-keyword)
                                     ("token" :authenticate ,#'token-check)
                                     ("away-timeout" :away-timeout ,#'identity)
@@ -69,6 +93,7 @@ headless run behind an endpoint."))
            (ui-protocol:ui-send (ui-wire:wire-datum (member-value step "message")) run))
           ((string= op "advance")
            (stack-ui-headless:ui-advance run (member-value step "seconds")))
+          ((string= op "layout") (lay-out harness (member-value step "rectangles")))
           ((string= op "quit") (ui-protocol:ui-stop run))
           (t (unknown-op op)))))
 
@@ -195,6 +220,17 @@ in the order they are first met."
                            (coerce (rest row) 'vector)))
          (reverse rows))))
 
+(defun rectangles-json (view nodes &optional above)
+  "[[key path, [left, top, width, height]], ...] for the nodes below ABOVE that have a
+rectangle, in tree order."
+  (coerce (loop for (nil key nil children) in nodes
+                for path = (append above (list key))
+                for rectangle = (ui-wire:wire-view-rectangle view path)
+                when rectangle
+                  collect (vector (ui-wire:wire-value path) (coerce rectangle 'vector))
+                append (coerce (rectangles-json view children path) 'list))
+          'vector))
+
 (defmethod conformance-state ((harness view-harness))
   (let ((view (harness-view harness)))
     (list (cons "link" (ui-wire:wire-name (ui-wire:wire-view-link view)))
@@ -212,4 +248,5 @@ in the order they are first met."
           (cons "assets" (map 'vector (lambda (asset) (vector (car asset) (cdr asset)))
                               (ui-wire:wire-view-assets view)))
           (cons "classes" (classes-json view (ui-wire:wire-view-tree view)))
+          (cons "rectangles" (rectangles-json view (ui-wire:wire-view-tree view)))
           (cons "tree" (tree-json (ui-wire:wire-view-tree view))))))

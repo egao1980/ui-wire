@@ -58,16 +58,19 @@
 
 (defun make-conformance-run (&rest options
                              &key run-id authenticate (versions '(1)) admission-rules assets
+                               after-turn
                              &allow-other-keys)
   "A headless run of the conformance program and its WIRE-ENDPOINT, as two values.
-RUN-ID, AUTHENTICATE, VERSIONS, ADMISSION-RULES and ASSETS are MAKE-WIRE-ENDPOINT's; the
-other OPTIONS are MAKE-HEADLESS-UI's. The caller ends the run with UI-STOP."
+RUN-ID, AUTHENTICATE, VERSIONS, ADMISSION-RULES, ASSETS and AFTER-TURN are
+MAKE-WIRE-ENDPOINT's; the other OPTIONS are MAKE-HEADLESS-UI's. The caller ends the run with
+UI-STOP."
   (let ((run-options (copy-list options)))
-    (dolist (key '(:run-id :authenticate :versions :admission-rules :assets))
+    (dolist (key '(:run-id :authenticate :versions :admission-rules :assets :after-turn))
       (loop while (remf run-options key)))
     (let ((run (apply #'stack-ui-headless:make-headless-ui (make-instance 'conformance-program)
                       (append run-options (list :offline-rules (copy-tree *offline-rules*))))))
       (values run
               (ui-wire:make-wire-endpoint
                run :run-id run-id :authenticate authenticate :versions versions :assets assets
-               :admission-rules (or admission-rules (ui-wire:wire-admission-rules)))))))
+               :admission-rules (or admission-rules (ui-wire:wire-admission-rules))
+               :after-turn after-turn)))))

@@ -64,6 +64,20 @@ is none. The second value says that it is one."))
   :write datum
   :read (if (countp tree) tree (malformed tree "no count")))
 
+(defun exactp (datum)
+  "True for an integer that is exact as a double: every end has it as a plain number."
+  (and (integerp datum) (< (abs datum) +number-limit+)))
+
+(define-field :offset (arguments datum tree)
+  :when (exactp datum)
+  :write datum
+  :read (if (exactp tree) tree (malformed tree "no integer")))
+
+(define-field :extent (arguments datum tree)
+  :when (and (exactp datum) (countp datum))
+  :write datum
+  :read (if (and (exactp tree) (countp tree)) tree (malformed tree "no width or height")))
+
 (define-field :text (arguments datum tree)
   :when (stringp datum)
   :write datum

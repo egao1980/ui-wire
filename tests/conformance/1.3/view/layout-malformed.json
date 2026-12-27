@@ -1,0 +1,33 @@
+{
+  "name": "layout-malformed",
+  "end": "view",
+  "about": "Rectangles are integers of less than 2^53, a width and a height are not negative, and there are four of them. A message with one that is not is malformed, and nothing of it is taken.",
+  "setup": {"minor": 3},
+  "steps": [
+    {"expect": {"type": "hello", "versions": [1], "minor": 3}},
+    {"send": {"type": "welcome", "version": [1, 3], "run": "run-1", "view": 1, "class": "full", "commit": 1}},
+    {"send": {"type": "frame", "kind": "tree", "commit": 1, "seen": 0, "ops": [["create", 1, "ui-protocol:window", ["title", "T"]], ["create", 2, "ui-protocol:text", ["string", "a"]], ["insert", 1, 2, 0], ["create", 3, "ui-protocol:text", ["string", "b"]], ["insert", 1, 3, 1], ["insert", 0, 1, 0]], "keys": [[1, "w"], [2, "a"], [3, "b"]]}},
+    {"expect": {"type": "ack", "commit": 1}},
+    {"send": {"type": "layout", "commit": 1, "rectangles": [[2, [0, 0, 9, 9]], [3, [0.5, 0, 1, 1]]]}},
+    {"expect": {"type": "error", "reason": "malformed"}},
+    {"send": {"type": "layout", "commit": 1, "rectangles": [[2, [0, 0, -1, 1]]]}},
+    {"expect": {"type": "error", "reason": "malformed"}},
+    {"send": {"type": "layout", "commit": 1, "rectangles": [[2, [0, 0, 1, -1]]]}},
+    {"expect": {"type": "error", "reason": "malformed"}},
+    {"send": {"type": "layout", "commit": 1, "rectangles": [[2, [0, 0, 1]]]}},
+    {"expect": {"type": "error", "reason": "malformed"}},
+    {"send": {"type": "layout", "commit": 1, "rectangles": [[2, [0, 0, 1, "1"]]]}},
+    {"expect": {"type": "error", "reason": "malformed"}},
+    {"send": {"type": "layout", "commit": 1, "rectangles": [[2, [9007199254740993, 0, 1, 1]]]}},
+    {"expect": {"type": "error", "reason": "malformed"}},
+    {"send": {"type": "layout", "commit": 1, "rectangles": [[-2, [0, 0, 1, 1]]]}},
+    {"expect": {"type": "error", "reason": "malformed"}},
+    {"send": {"type": "layout", "commit": 1, "rectangles": [[2, null]]}},
+    {"expect": {"type": "error", "reason": "malformed"}},
+    {"send": {"type": "layout", "commit": 1, "rectangles": {"2": [0, 0, 1, 1]}}},
+    {"expect": {"type": "error", "reason": "malformed"}},
+    {"send": {"type": "layout", "rectangles": []}},
+    {"expect": {"type": "error", "reason": "malformed"}},
+    {"state": {"link": "connected", "rectangles": []}}
+  ]
+}

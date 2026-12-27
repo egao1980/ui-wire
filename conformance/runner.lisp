@@ -13,12 +13,12 @@
 
 (defun conformance-scripts (&key end minor)
   "The pathnames of the scripts, of END (:RUN or :VIEW) or of both: those of wire 1.0 and 1.1,
-or with MINOR 2 those of 1.2. The gallery sessions are not among them: see
+or with MINOR 2 or 3 those of 1.2 or 1.3. The gallery sessions are not among them: see
 CONFORMANCE-GALLERY-SESSIONS."
   (check-type end (member nil :run :view))
-  (check-type minor (member nil 2))
+  (check-type minor (member nil 2 3))
   (loop for name in (if end (list end) '(:run :view))
-        append (apply #'data-files (append (when minor '("1.2"))
+        append (apply #'data-files (append (when minor (list (format nil "1.~D" minor)))
                                            (list (string-downcase name))))))
 
 (defun conformance-gallery-sessions ()

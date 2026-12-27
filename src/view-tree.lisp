@@ -10,6 +10,7 @@
   handle class key
   (props '() :type list)                ; alist, in the order of the create
   (held '() :type list)                 ; alist: values of the run that are not shown yet
+  (rectangle nil)
   (parent nil)
   (children '() :type list))
 

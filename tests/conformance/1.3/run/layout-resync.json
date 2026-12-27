@@ -1,0 +1,26 @@
+{
+  "name": "layout-resync",
+  "end": "run",
+  "about": "A view that asks for a frame may have lost its rectangles with it: the frame, then every rectangle again. A layout that is still on its way holds them back until its pong.",
+  "steps": [
+    {"send": {"type": "hello", "versions": [1], "principal": "Ada", "minor": 3}},
+    {"expect": {"type": "welcome", "version": [1, 3], "run": {"$bind": "run"}, "view": 1, "commit": 1}},
+    {"expect": {"type": "frame", "kind": "tree", "commit": 1}},
+    {"send": {"type": "ack", "commit": 1, "results": 0}},
+    {"do": "layout", "rectangles": [[2, [0, 0, 100, 40]]]},
+    {"expect": {"type": "layout", "commit": 1}},
+    {"expect": {"type": "ping", "n": {"$bind": "n"}}},
+    {"send": {"type": "pong", "n": {"$ref": "n"}}},
+    {"send": {"type": "resync"}},
+    {"expect": {"type": "frame", "kind": "tree", "commit": 1}},
+    {"expect": {"type": "layout", "commit": 1, "rectangles": [[2, [0, 0, 100, 40]]]}},
+    {"expect": {"type": "ping", "n": {"$bind": "n"}}},
+    {"send": {"type": "resync"}},
+    {"expect": {"type": "frame", "kind": "tree", "commit": 1}},
+    {"expect-none": true},
+    {"send": {"type": "pong", "n": {"$ref": "n"}}},
+    {"expect": {"type": "layout", "commit": 1, "rectangles": [[2, [0, 0, 100, 40]]]}},
+    {"expect": {"type": "ping"}},
+    {"expect-none": true}
+  ]
+}

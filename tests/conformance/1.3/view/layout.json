@@ -1,0 +1,21 @@
+{
+  "name": "layout",
+  "end": "view",
+  "about": "The run says where nodes go in their container: left, top, width, height. A later message changes the nodes it names and leaves the others. It is no commit and is not acknowledged; the ping behind it is answered.",
+  "setup": {"minor": 3},
+  "steps": [
+    {"expect": {"type": "hello", "versions": [1], "minor": 3}},
+    {"send": {"type": "welcome", "version": [1, 3], "run": "run-1", "view": 1, "class": "full", "commit": 1}},
+    {"send": {"type": "frame", "kind": "tree", "commit": 1, "seen": 0, "ops": [["create", 1, "ui-protocol:window", ["title", "T"]], ["create", 2, "ui-protocol:text", ["string", "a"]], ["insert", 1, 2, 0], ["create", 3, "ui-protocol:text", ["string", "b"]], ["insert", 1, 3, 1], ["insert", 0, 1, 0]], "keys": [[1, "w"], [2, "a"], [3, "b"]]}},
+    {"expect": {"type": "ack", "commit": 1}},
+    {"state": {"rectangles": []}},
+    {"send": {"type": "layout", "commit": 1, "rectangles": [[2, [0, 0, 180, 40]], [3, [-8, 40, 180, 0]]]}},
+    {"send": {"type": "ping", "n": 1}},
+    {"expect": {"type": "pong", "n": 1}},
+    {"expect-none": true},
+    {"state": {"commit": 1, "rectangles": [[["w", "a"], [0, 0, 180, 40]], [["w", "b"], [-8, 40, 180, 0]]]}},
+    {"send": {"type": "layout", "commit": 1, "rectangles": [[2, [0, 0, 200, 40]]]}},
+    {"expect-none": true},
+    {"state": {"rectangles": [[["w", "a"], [0, 0, 200, 40]], [["w", "b"], [-8, 40, 180, 0]]]}}
+  ]
+}

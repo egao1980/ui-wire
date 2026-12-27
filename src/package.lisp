@@ -42,4 +42,4 @@ Contract: cl-stack docs/capabilities/ui.md, section UW contract.")
    #:credential-issued #:credential-expires #:credential-revoked-p #:credential-state
    #:issue-pairing-code #:pairing-code-live-p #:revoke-pairing-code #:pairing-url
    #:wire-credential-error
-   #:wire-attach-policy #:wire-endpoint-credentials #:wire-connection-credential #:wire-view-token #:wire-view-credential-life #:wire-view-detach-reason #:wire-asset-error #:wire-error-asset #:wire-view-assets #:wire-view-asset-url #:wire-view-class-ancestors #:wire-view-drop #:wire-connection-close #:wire-endpoint-max-message-size #:wire-endpoint-assets))
+   #:wire-attach-policy #:wire-endpoint-credentials #:wire-connection-credential #:wire-view-token #:wire-view-credential-life #:wire-view-detach-reason #:wire-asset-error #:wire-error-asset #:wire-view-assets #:wire-view-asset-url #:wire-view-class-ancestors #:wire-view-drop #:wire-connection-close #:wire-endpoint-max-message-size #:wire-endpoint-assets #:wire-view-rectangle #:wire-send-layout))
