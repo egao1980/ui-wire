@@ -1,5 +1,5 @@
 (defsystem "ui-wire"
-  :version "0.10.0"
+  :version "0.11.0"
   :description "The versioned wire between a ui-protocol run and a view that is not Lisp or not in the same image: messages, their JSON encoding, at-most-once events with acknowledgements, resync, credentials and pairing, and a conformance suite for both ends (slice UW)"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -121,9 +121,9 @@
   :author "Nikolai Matiushev"
   :license "MIT"
   :depends-on ("ui-wire" (:version "ui-protocol" "0.14.0") "ui-protocol/headless" "ui-protocol/gallery"
-               (:version "json-protocol" "0.17.0"))
                ;; 0.5.0: its two programs, :workbench and :dialog
                (:version "ui-layout" "0.5.0") "ui-layout/gallery"
+               (:version "json-protocol" "0.17.0"))
   :pathname "sessions"
   :serial t
   :components ((:file "package")
