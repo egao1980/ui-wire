@@ -6,8 +6,9 @@
 
 (defstruct (event (:constructor make-event (id commit handle name payload prop path class)))
   "An event the user made. PROP: the prop whose value it reports, or NIL. PATH and CLASS
-are its node's when it was made: a new run finds the node by them."
-  id commit handle name payload prop path class
+are its node's when it was made: a new run finds the node by them. SOURCE: the handle of the
+node a drop drags, or NIL, with its path and class."
+  id commit handle name payload prop path class source source-path source-class
   (status :sent :type (member :sent :waiting :answered))
   (queued nil))
 
@@ -39,6 +40,10 @@ gave it; NIL when none did, or when it does not expire."))
 (defgeneric wire-view-detach-reason (view)
   (:documentation "The reason of the LINK DETACHED that ended the last session, a keyword
 such as :CLOSED, :EXPIRED or :REVOKED; or NIL."))
+
+(defgeneric wire-view-assets (view)
+  (:documentation "The assets the last WELCOME told, (name . url) each. An entry whose URL is
+not http or https with a host, or has a user, a query, a fragment or a step up, is left out."))
 
 ;;; ---- What a view does not tell ----
 
@@ -76,6 +81,9 @@ such as :CLOSED, :EXPIRED or :REVOKED; or NIL."))
                   :documentation "True from a hello with a code to its answer.")
    (credential-life :initform nil :accessor view-credential-life :reader wire-view-credential-life)
    (detach-reason :initform nil :accessor view-detach-reason :reader wire-view-detach-reason)
+   (assets :initform '() :accessor view-assets :reader wire-view-assets)
+   (ancestors :initform (make-hash-table :test #'equal) :reader view-ancestors
+              :documentation "The ancestors of each class a frame told them of; all are strings.")
    (versions :initarg :versions :accessor view-versions)
    (capabilities :initarg :capabilities :reader view-capabilities)
    (reports :initarg :reports :reader view-reports)
@@ -134,19 +142,25 @@ class and the event that returns the prop or NIL. ADMISSION-RULES: see WIRE-ADMI
 MAX-MESSAGE-SIZE: the characters an inbound message may have, NIL for any number; a longer
 one is malformed and is not decoded.
 
-MINOR: 1 makes it an end of wire 1.1, which is told that its credential is :EXPIRED or
-:REVOKED; 0, the default without PAIRING, an end of 1.0. PAIRING: a pairing code as the
-person typed it. The first hello says it and names no ID and no TOKEN; the credential of
-the welcome is the view's token from then on (WIRE-VIEW-TOKEN). A code is said on one
-channel only: a view whose channel drops before the answer has neither code nor token.
+MINOR: 0, the default without PAIRING, makes it an end of wire 1.0. 1: one of 1.1, which is
+told that its credential is :EXPIRED or :REVOKED. 2: one of 1.2, which is told the assets
+(WIRE-VIEW-ASSET-URL), says the source of a drop (WIRE-VIEW-DROP) and, when CAPABILITIES
+have a :CATALOG, a list of the classes it knows as \"ui-protocol:button\", is told what any
+other class is a kind of (WIRE-VIEW-CLASS-ANCESTORS).
+
+PAIRING: a pairing code as the person typed it; the minor is 1 at least. The first hello says
+it and names no ID and no TOKEN; the credential of the welcome is the view's token from then
+on (WIRE-VIEW-TOKEN). A code is said on one channel only: a view whose channel drops before
+the answer has neither code nor token.
 
 A TOKEN or a PAIRING that is no string signals WIRE-CREDENTIAL-ERROR, reason :NOT-A-STRING,
 with the restart USE-VALUE."
   (check-type max-message-size size-limit)
-  (check-type minor (integer 0 1))
+  (check-type minor (integer 0 2))
   (let ((code (secret-of pairing)))
     (make-instance 'wire-view :id id :class class :root root :principal principal
-                              :token (secret-of token) :code code :minor (if code 1 minor)
+                              :token (secret-of token) :code code
+                              :minor (if code (max minor 1) minor)
                               :versions versions :capabilities capabilities :reports reports
                               :program (admission-program :view admission-rules)
                               :max-message-size max-message-size)))
@@ -167,6 +181,18 @@ of its pairing. It is the program's to keep: not on a command line, in a URL or 
   "The offline table the run sent last, ((handle event rule) ...)."
   (copy-tree (view-rules view)))
 
+(defun wire-view-asset-url (view name)
+  "The URL of the asset NAME, or NIL: the run told none, and there is nowhere else to ask."
+  (cdr (assoc name (wire-view-assets view) :test #'equal)))
+
+(defun wire-view-class-ancestors (view class)
+  "The classes above CLASS, a class name or its wire name \"package:name\", nearest first, as
+the run told them, strings; and whether it told them. It does for a class it has sent that is
+not in the :CATALOG of the view's capabilities."
+  (multiple-value-bind (ancestors told-p)
+      (gethash (if (stringp class) class (symbol-text class)) (view-ancestors view))
+    (values (copy-list ancestors) told-p)))
+
 (defun wire-view-frames (view &key clear)
   "The frames applied, oldest first, (kind ops commit) each. CLEAR: and forget them."
   (prog1 (reverse (view-frames view))
@@ -182,17 +208,22 @@ of its pairing. It is the program's to keep: not on a command line, in a URL or 
   (reverse (remove-if-not (lambda (event) (member (event-status event) statuses))
                           (view-events view))))
 
-(defun event-message (event)
-  "EVENT as the plist that goes on the wire."
+(defun told-1.2-p (view)
+  "True when the last WELCOME of VIEW was of wire 1.2 or a later minor."
+  (>= (or (second (wire-view-version view)) 0) 2))
+
+(defun event-message (view event)
+  "EVENT as the plist that goes on the wire. A run before 1.2 is told no source."
   (append (list :id (event-id event))
           (when (event-commit event) (list :commit (event-commit event)))
           (list :handle (event-handle event) :event (event-name event))
           (when (event-payload event) (list :payload (event-payload event)))
-          (when (event-queued event) (list :queued t))))
+          (when (event-queued event) (list :queued t))
+          (when (and (event-source event) (told-1.2-p view)) (list :source (event-source event)))))
 
 (defun wire-view-outbox (view)
   "The events that wait for the link, in order, a plist each."
-  (mapcar #'event-message (events-of-status view :waiting)))
+  (mapcar (lambda (event) (event-message view event)) (events-of-status view :waiting)))
 
 ;;; ---- Sending ----
 
@@ -295,25 +326,45 @@ The pairing code of a view goes on its first channel only."
         (funcall reports class event)
         (cdr (assoc event reports)))))
 
-(defun wire-view-fire (view key-path event &rest payload)
-  "The user makes EVENT with PAYLOAD on the node at KEY-PATH (rule 3). Connected: it is
-sent, (:id N :status :sent). Away, the offline table decides: (:id N :status :queued),
-(:status :dropped) or (:status :blocked). No such node: WIRE-ERROR, reason :MISSING; a
-detached view: reason :DETACHED."
+(defun node-there (view key-path)
+  "The node at KEY-PATH, or a WIRE-ERROR of reason :MISSING."
+  (or (node-at (view-tree view) key-path)
+      (error 'wire-error :reason :missing :text (format nil "no node at ~S" key-path))))
+
+(defun fire (view key-path event payload &optional source-path)
+  "See WIRE-VIEW-FIRE. SOURCE-PATH: the key path of the node a drop drags, or NIL."
   (check-attached view)
-  (let* ((node (or (node-at (view-tree view) key-path)
-                   (error 'wire-error :reason :missing
-                                      :text (format nil "no node at ~S" key-path))))
+  (let* ((node (node-there view key-path))
+         (source (and source-path (node-there view source-path)))
          (new (make-event (1+ (hash-table-count (view-history view))) (wire-view-commit view)
                           (node-handle node) event payload
                           (and payload (reported-prop view (node-class node) event))
                           key-path (node-class node))))
-    (if (say-now view (encode-message (list :type :events :events (list (event-message new)))))
+    (when source
+      (setf (event-source new) (node-handle source)
+            (event-source-path new) source-path
+            (event-source-class new) (node-class source)))
+    (if (say-now view (encode-message (list :type :events
+                                            :events (list (event-message view new)))))
         (keep-event view node new :sent)
         (ecase (offline-rule view (node-handle node) event)
           (:queue (keep-event view node new :waiting))
           (:drop (list :status :dropped))
           (:block (list :status :blocked))))))
+
+(defun wire-view-fire (view key-path event &rest payload)
+  "The user makes EVENT with PAYLOAD on the node at KEY-PATH (rule 3). Connected: it is
+sent, (:id N :status :sent). Away, the offline table decides: (:id N :status :queued),
+(:status :dropped) or (:status :blocked). No such node: WIRE-ERROR, reason :MISSING; a
+detached view: reason :DETACHED."
+  (fire view key-path event payload))
+
+(defun wire-view-drop (view source-path key-path payload &optional (position :on) key)
+  "The user drops the node at SOURCE-PATH on the one at KEY-PATH: WIRE-VIEW-FIRE of :DROP with
+PAYLOAD, the :DRAG of the source, POSITION (:BEFORE, :AFTER or :ON) and KEY, the child the
+position is of. A run of 1.2 is told the source, so that its rules judge the drop by it; an
+earlier one is not."
+  (fire view key-path :drop (list payload position key) source-path))
 
 (defun wire-view-resend (view id)
   "Send the event ID again, as it was sent: (:id ID :status :sent). While the view is away
@@ -325,7 +376,7 @@ it goes out on return: (:id ID :status :queued). An id it never gave: WIRE-ERROR
           :status (if (and (not (eq (event-status event) :waiting))
                            (say-now view (encode-message
                                           (list :type :events
-                                                :events (list (event-message event))))))
+                                                :events (list (event-message view event))))))
                       :sent
                       :queued))))
 
@@ -396,14 +447,20 @@ value of each name."
 
 (defun address-again (view)
   "The tree of a new run is here (rule 7): an event that was sent is gone with the old run;
-one that waits goes to the node of the same class at its key path."
+one that waits goes to the node of the same class at its key path, and so does its source."
   (mapc (lambda (event) (take-gone view event)) (events-of-status view :sent))
-  (dolist (event (events-of-status view :waiting))
-    (let ((node (node-at (view-tree view) (event-path event))))
-      (if (and node (eq (node-class node) (event-class event)))
-          (setf (event-handle event) (node-handle node)
-                (event-commit event) nil)
-          (take-gone view event))))
+  (flet ((successor (path class)
+           (let ((node (node-at (view-tree view) path)))
+             (and node (eq (node-class node) class) node))))
+    (dolist (event (events-of-status view :waiting))
+      (let ((node (successor (event-path event) (event-class event)))
+            (source (and (event-source event)
+                         (successor (event-source-path event) (event-source-class event)))))
+        (cond ((and node (or source (not (event-source event))))
+               (setf (event-handle event) (node-handle node)
+                     (event-commit event) nil)
+               (when source (setf (event-source event) (node-handle source))))
+              (t (take-gone view event))))))
   (setf (view-moved view) nil))
 
 (defun show-input (view seen)
@@ -446,7 +503,7 @@ one that waits goes to the node of the same class at its key path."
             (event-queued event) t
             events (append events (list event))))
     (when events
-      (say view (list :type :events :events (mapcar #'event-message events))))))
+      (say view (list :type :events :events (mapcar (lambda (event) (event-message view event)) events))))))
 
 (defun ask-again (view commit)
   "Ask for the frame from COMMIT, or for the tree, once until a frame applies."
@@ -455,9 +512,11 @@ one that waits goes to the node of the same class at its key path."
 
 (defun apply-frame (view frame)
   "FRAME fits: the view has its commit from now on."
-  (destructuring-bind (&key kind ops commit (rules nil rules-p) &allow-other-keys) frame
+  (destructuring-bind (&key kind ops commit classes (rules nil rules-p) &allow-other-keys) frame
     (take-frame view kind frame)
     (push (list kind ops commit) (view-frames view))
+    (loop for (class ancestors) in classes
+          do (setf (gethash class (view-ancestors view)) ancestors))
     (when (or rules-p (not (eq kind :ops))) (setf (view-rules view) rules))
     (setf (view-commit view) commit
           (view-asked view) nil
@@ -483,7 +542,7 @@ one that waits goes to the node of the same class at its key path."
 ;;; ---- The other messages ----
 
 (defmethod handle-message ((view wire-view) (type (eql :welcome)) message)
-  (destructuring-bind (&key run ((:view id)) version credential expires &allow-other-keys)
+  (destructuring-bind (&key run ((:view id)) version credential expires assets &allow-other-keys)
       message
     ;; A credential that answers no code is none of the view's.
     (when (view-asked-to-pair view)
@@ -497,6 +556,10 @@ one that waits goes to the node of the same class at its key path."
     (setf (view-id view) id
           (view-run-id view) run
           (view-version view) version
+          (view-assets view) (and (told-1.2-p view)
+                                  (loop for (name url) in assets
+                                        when (asset-url-p url)
+                                          collect (cons name url)))
           (view-link view) :connected)))
 
 (defun repeats-secret-p (view text)

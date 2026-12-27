@@ -5,18 +5,21 @@
 ;;; under test settles after every step that can give it work, so a view acknowledges
 ;;; each message a script sends on its own.
 
-(defun data-files (component)
-  "The pathnames of the files of COMPONENT, a module of the suite's data."
+(defun data-files (&rest path)
+  "The pathnames of the files of the module at PATH in the suite's data."
   (mapcar #'asdf:component-pathname
           (asdf:component-children
-           (asdf:find-component "ui-wire/conformance" (list "data" component)))))
+           (asdf:find-component "ui-wire/conformance" (cons "data" path)))))
 
-(defun conformance-scripts (&key end)
-  "The pathnames of the scripts, of END (:RUN or :VIEW) or of both. The gallery sessions are
-not among them: see CONFORMANCE-GALLERY-SESSIONS."
+(defun conformance-scripts (&key end minor)
+  "The pathnames of the scripts, of END (:RUN or :VIEW) or of both: those of wire 1.0 and 1.1,
+or with MINOR 2 those of 1.2. The gallery sessions are not among them: see
+CONFORMANCE-GALLERY-SESSIONS."
   (check-type end (member nil :run :view))
+  (check-type minor (member nil 2))
   (loop for name in (if end (list end) '(:run :view))
-        append (data-files (string-downcase name))))
+        append (apply #'data-files (append (when minor '("1.2"))
+                                           (list (string-downcase name))))))
 
 (defun conformance-gallery-sessions ()
   "The pathnames of the gallery sessions: scripts for a view end, each a program of

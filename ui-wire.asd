@@ -1,5 +1,5 @@
 (defsystem "ui-wire"
-  :version "0.8.0"
+  :version "0.9.0"
   :description "The versioned wire between a ui-protocol run and a view that is not Lisp or not in the same image: messages, their JSON encoding, at-most-once events with acknowledgements, resync, credentials and pairing, and a conformance suite for both ends (slice UW)"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -15,7 +15,8 @@
                (:version "secrets-protocol" "0.4.0")
                (:version "crypto-protocol" "0.11.0")
                (:version "encoding-protocol" "0.22.2")
-               "bordeaux-threads")
+               "bordeaux-threads"
+               "closer-mop")
   :pathname "src"
   :serial t
   :components ((:file "package")
@@ -29,6 +30,7 @@
                (:file "memory-channel")
                (:file "stream-channel")
                (:file "credentials")
+               (:file "assets")
                (:file "attach-policy")
                (:file "endpoint")
                (:file "view-tree")
@@ -63,6 +65,17 @@
                                        (:static-file "windows.json") (:static-file "clock.json")
                                        (:static-file "unlabelled.json") (:static-file "catalog.json")
                                        (:static-file "vocabulary.json") (:static-file "selection.json")))
+                         (:module "1.2"
+                          :components
+                                  ((:module "run"
+                                    :components ((:static-file "assets.json") (:static-file "assets-older.json")
+                                                 (:static-file "classes.json") (:static-file "classes-no-catalog.json")
+                                                 (:static-file "source-older.json") (:static-file "source-unknown.json")))
+                                   (:module "view"
+                                    :components ((:static-file "assets.json") (:static-file "assets-older.json")
+                                                 (:static-file "classes.json") (:static-file "drop-source.json")
+                                                 (:static-file "drop-source-new-run.json")
+                                                 (:static-file "drop-source-older.json")))))
                          (:module "run"
                           :components
                                   ((:static-file "ack-watermark.json") (:static-file "at-most-once.json")
@@ -146,7 +159,11 @@
                (:file "secret-wire-test")
                ;; 0.7.0: the view end of wire 1.1.
                (:file "view-pairing-test")
-               (:file "suite-data-test"))
+               (:file "suite-data-test")
+               ;; 0.9.0, wire 1.2.
+               (:file "older-ends-test")
+               (:file "wire-1-2-test")
+               (:static-file "older-ends.txt"))
   :perform (test-op (o c)
                     ;; RUN-SUITE, not RUN: ROVE:RUN calls LOAD-SYSTEM, a recursive OPERATE
                     ;; inside this perform. TEST-OP already loaded the system.
@@ -156,7 +173,7 @@
 ;;; The wire over a WebSocket (ui-wire#3; cl-stack ui.md, "ui-wire/ws contract").
 ;;; The component list is a skeleton: add files after the package.
 (defsystem "ui-wire/ws"
-  :version "0.8.0"
+  :version "0.9.0"
   :description "ui-wire over a WebSocket: a wire-channel on a ws-protocol connection, a dial for a view, a listener for an endpoint"
   :author "Nikolai Matiushev"
   :license "MIT"

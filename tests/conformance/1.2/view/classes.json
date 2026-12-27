@@ -1,0 +1,15 @@
+{
+  "name": "classes",
+  "end": "view",
+  "about": "A view says the classes it knows. A frame tells what another class is a kind of, nearest first; the view keeps it for the frames after.",
+  "setup": {"minor": 2, "catalog": ["ui-protocol:window", "ui-protocol:text", "ui-protocol:stack"]},
+  "steps": [
+    {"expect": {"type": "hello", "versions": [1], "minor": 2, "capabilities": {"catalog": ["ui-protocol:window", "ui-protocol:text", "ui-protocol:stack"]}}},
+    {"send": {"type": "welcome", "version": [1, 2], "run": "run-1", "view": 1, "class": "full", "commit": 1}},
+    {"send": {"type": "frame", "kind": "tree", "commit": 1, "seen": 0, "ops": [["create", 1, "ui-protocol:window", ["title", "T"]], ["create", 2, "ui-protocol:text", ["string", "a", "drag", [{"$kw": "item"}, "a"]]], ["insert", 1, 2, 0], ["create", 3, "ui-protocol:tree-item", ["on-drop", [{"$kw": "dropped"}]]], ["insert", 1, 3, 1], ["insert", 0, 1, 0]], "keys": [[1, "w"], [2, "a"], [3, "bin"]], "classes": [["ui-protocol:tree-item", ["ui-protocol:collection", "ui-protocol:stack"]]]}},
+    {"expect": {"type": "ack", "commit": 1}},
+    {"send": {"type": "frame", "kind": "ops", "commit": 2, "from": 1, "seen": 0, "ops": [["set", 2, "string", "b"]]}},
+    {"expect": {"type": "ack", "commit": 2}},
+    {"state": {"classes": [["ui-protocol:tree-item", ["ui-protocol:collection", "ui-protocol:stack"]]], "values": [[["w", "a"], "string", "b"]]}}
+  ]
+}

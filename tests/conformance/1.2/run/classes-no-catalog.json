@@ -1,0 +1,16 @@
+{
+  "name": "classes-no-catalog",
+  "end": "run",
+  "about": "A view of 1.2 that does not say which classes it knows is told of none; one of 1.1 is not either.",
+  "steps": [
+    {"send": {"type": "hello", "versions": [1], "minor": 2}},
+    {"expect": {"type": "welcome", "version": [1, 2], "view": 1, "commit": 1}},
+    {"expect": {"type": "frame", "kind": "tree", "commit": 1, "classes": null}},
+    {"do": "break"},
+    {"do": "connect"},
+    {"send": {"type": "hello", "versions": [1], "view": 1, "capabilities": {"catalog": []}, "minor": 1}},
+    {"expect": {"type": "welcome", "version": [1, 1], "view": 1}},
+    {"expect": {"type": "frame", "classes": null}},
+    {"expect-none": true}
+  ]
+}

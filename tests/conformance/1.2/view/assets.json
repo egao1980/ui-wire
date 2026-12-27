@@ -1,0 +1,17 @@
+{
+  "name": "assets",
+  "end": "view",
+  "about": "The welcome tells the assets, names and URLs. An entry whose URL is not http or https with a host, or has a user, a query, a fragment or a step up its path, is no asset. The welcome of the next channel takes the place of the table.",
+  "setup": {"minor": 2},
+  "steps": [
+    {"expect": {"type": "hello", "versions": [1], "minor": 2}},
+    {"send": {"type": "welcome", "version": [1, 2], "run": "run-1", "view": 1, "class": "full", "commit": 1, "assets": [["logo", "https://assets.example/logo.png"], ["file", "file:///srv/app/logo.png"], ["path", "/srv/app/logo.png"], ["user", "https://ada:secret@assets.example/logo.png"], ["query", "https://assets.example/logo.png?key=secret"], ["fragment", "https://assets.example/logo.png#secret"], ["up", "https://assets.example/a/../../logo.png"], ["script", "javascript:alert(1)"]]}},
+    {"state": {"link": "connected", "assets": [["logo", "https://assets.example/logo.png"]]}},
+    {"expect-none": true},
+    {"do": "break"},
+    {"do": "connect"},
+    {"expect": {"type": "hello", "versions": [1], "minor": 2, "view": 1}},
+    {"send": {"type": "welcome", "version": [1, 2], "run": "run-1", "view": 1, "class": "full", "commit": 1}},
+    {"state": {"assets": []}}
+  ]
+}

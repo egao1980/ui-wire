@@ -1,0 +1,13 @@
+{
+  "name": "classes",
+  "end": "run",
+  "about": "A view of 1.2 that says which classes it knows is told, for each other class a frame creates, the ui node classes above it, nearest first. Those of the conformance program have none but ui-node, which is not told. A frame that creates nothing has no classes.",
+  "steps": [
+    {"send": {"type": "hello", "versions": [1], "capabilities": {"catalog": ["ui-protocol:window", "ui-protocol:text"]}, "minor": 2}},
+    {"expect": {"type": "welcome", "version": [1, 2], "view": 1, "commit": 1, "assets": null}},
+    {"expect": {"type": "frame", "kind": "tree", "commit": 1, "classes": [["ui-protocol:text-input", []], ["ui-protocol:button", []]]}},
+    {"do": "message", "message": [{"$kw": "bump"}]},
+    {"expect": {"type": "frame", "kind": "ops", "commit": 2, "classes": null}},
+    {"expect-none": true}
+  ]
+}

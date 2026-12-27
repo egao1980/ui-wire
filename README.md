@@ -4,11 +4,11 @@ The versioned wire between a [ui-protocol](https://github.com/egao1980/ui-protoc
 
 Contract: [ui.md, UW contract](https://github.com/egao1980/cl-stack/blob/main/docs/capabilities/ui.md#uw-contract).
 
-**Status:** 0.8.0. Both ends speak wire version 1.1 (credentials and pairing). The run end serves ends of 1.0; the view end is one of 1.0 unless it is given a pairing code or `:minor 1`. The channels (memory, streams, WebSocket) and the conformance suite, with scripts of 1.0 for both ends and of 1.1 for the view end, are built and pass their tests.
+**Status:** 0.9.0. Both ends speak wire version 1.2: 1.1 is credentials and pairing, 1.2 the classes a view does not know, assets and the source of a drop. The run end serves ends of 1.0 and 1.1; the view end is one of 1.0 unless it is given a pairing code or a `:minor`. The channels (memory, streams, WebSocket) and the conformance suite, with scripts of 1.0 and 1.2 for both ends and of 1.1 for the view end, are built and pass their tests.
 
 ## What the wire is
 
-A run and a view exchange whole messages over a channel. Each message is one JSON object with a `type`. The wire is version 1.1. It carries what ui-protocol 0.7.0 gives a transport and takes from a view: frames, events and their results, link changes, restoration records and view facts.
+A run and a view exchange whole messages over a channel. Each message is one JSON object with a `type`. The wire is version 1.2. It carries what ui-protocol 0.7.0 gives a transport and takes from a view: frames, events and their results, link changes, restoration records and view facts.
 
 | Type | Direction | Carries |
 |------|-----------|---------|
@@ -214,6 +214,46 @@ The system `ui-wire/ws` (package `ui-wire.ws`) carries the wire over a WebSocket
 
 Not built: `wss` in the listener's own server, which speaks cleartext (mount `wire-listener-app` in a server with TLS), and static files (pass an `:app` that serves them).
 
+## Wire 1.2: classes, assets, the source of a drop
+
+Three optional keys, and no new message. Each is said only on a channel whose `hello` has `minor` 2; an end of 1.0 or 1.1 gets and sends the texts it did before. In Lisp a view of 1.2 is `(make-wire-view :minor 2 …)`.
+
+**What an unknown class is.** A view that says which classes it knows is told, in the frame that creates a node of another one, the ui node classes above it, nearest first:
+
+```json
+{"type":"hello","versions":[1],"minor":2,"capabilities":{"catalog":["ui-protocol:stack","ui-protocol:text"]}}
+{"type":"frame", …, "classes":[["my-app:panel",["ui-protocol:stack"]]]}
+```
+
+- `ui-protocol:ui-node`, which all have, and classes that are no node class are left out, so the list may be empty. A view with no class of the list shows the children, as before.
+- A `catalog` is a list of strings. Without one, or with anything else there, the run tells nothing.
+- Every frame that creates such a node tells it again. In Lisp: `(make-wire-view :minor 2 :capabilities '(:catalog ("ui-protocol:stack")))` and `(wire-view-class-ancestors view "my-app:panel")`.
+
+**Assets by name.** The `source` of an `image` and the `name` of an `icon` are the program's names. The program declares where they are, and the welcome tells the table:
+
+```lisp
+(ui-wire:make-wire-endpoint *run* :assets '(("logo" . "https://assets.example/logo.png")))
+(ui-wire:wire-view-asset-url *view* "logo")   ; => "https://assets.example/logo.png"
+(ui-wire:wire-view-asset-url *view* "other")  ; => NIL
+```
+
+```json
+{"type":"welcome","version":[1,2], …, "assets":[["logo","https://assets.example/logo.png"]]}
+```
+
+- No message asks for an asset, and the wire serves none. A name that is not in the table has no URL: a view does not make one from the name.
+- A URL is `http` or `https` with a host. One with a user, a query, a fragment, a step up its path (`..`, also as `%2e`) or a backslash signals `wire-asset-error` in `make-wire-endpoint` (restarts `use-value`, another URL, and `continue`, leave the asset out), and so does a server path or a `data:` URL. The report names the asset and not the URL. A view leaves such an entry out of what it was told.
+- Every attached view of 1.2 is told the whole table, also one that may only read or shows only a part. The wire cannot see a secret in the path of a URL: declare only what every view may load.
+
+**The source of a drop.** The rules of a run judge a drop by the node that is dragged, when they know it. An event may say its handle:
+
+```json
+{"id":3,"commit":7,"handle":4,"event":"drop","payload":[[{"$kw":"item"},"a"],{"$kw":"after"},"b"],"source":5}
+```
+
+- The source is a node the view was sent and still has. An event that names another is refused `gone` and does not reach the program; sent again it is refused again.
+- In Lisp `(wire-view-drop view source-path target-path payload position key)` makes the drop, and says the source when the run is of 1.2. After a new run the source of a drop that waited is found again by its key path, as its target is; without it the drop is `gone`.
+
 ## The conformance suite
 
 `tests/conformance/` is data. It is the same for every implementation of an end, in any language.
@@ -221,10 +261,11 @@ Not built: `wss` in the listener's own server, which speaks cleartext (mount `wi
 - `protocol.json`: the version, the message table (each key in the order it is written), the reserved types, the reasons, and the admission table: what an end does with a message of a type in a state.
 - `run/*.json`: 25 scripts for an implementation of the **run end**. The suite plays the view.
 - `view/*.json`: 25 scripts for an implementation of the **view end**. The suite plays the run. The ten whose `setup` has a `minor` are of wire 1.1; an end of 1.0 leaves them out.
+- `1.2/run/*.json` and `1.2/view/*.json`: 6 and 6 scripts of wire 1.2, for an end that speaks it. They are in their own directory, so an earlier end plays the same files as before.
 - `gallery/*.json`: 10 more scripts for a view end, the programs of ui-protocol's gallery run with their scripts. They have the frames of the whole vocabulary; the scripts of `view/` use four classes.
 - `values.json`: the value table as vectors, for the codec of an end.
 
-`(conformance-scripts)`, `(conformance-gallery-sessions)` and `(conformance-value-vectors)` give their pathnames.
+`(conformance-scripts)`, `(conformance-scripts :minor 2)`, `(conformance-gallery-sessions)` and `(conformance-value-vectors)` give their pathnames.
 
 A script is `{"name", "end", "about", "setup", "steps"}`. Each step is one of:
 
@@ -295,12 +336,14 @@ Two programs take part. The **player** reads a script, plays the steps in order 
 | run | `token` | a string. The run accepts only a hello with this `token`, and takes its `principal` from that hello. Without the key every hello is accepted |
 | run | `away-timeout` | seconds after which a view that is away is given up |
 | run | `commit-history` | how many commits the run keeps to answer a return or a `resync` with `ops`; before them it answers with the `tree` |
+| run | `assets` | `[[name, url], …]`, the assets the program declares. Only scripts of 1.2 have it |
 | view | `id` | the view id to ask for, a wire value |
 | view | `class` | the view class, a name |
 | view | `principal` | a name string or `[kind, name]`, as in `hello` |
 | view | `token` | the `token` of its hello, a string |
 | view | `minor` | the minor of wire 1 the script is of, a number. The hello has to say it, so an end that speaks an earlier one leaves the script out. An end that always says its minor has nothing to do with the key |
 | view | `pairing` | the pairing code the person typed, a string. Its first hello says it |
+| view | `catalog` | the classes it says it knows, an array of names: `capabilities.catalog` of its hello. Only scripts of 1.2 have it |
 | view | `versions` | the majors it speaks, an array of numbers |
 | view | `reports` | `[[event, prop], …]`, two names each: `[["change", "value"]]` says that the first payload value of `change` is the new `value` of the node, so the view shows it at once. Without the key no event reports a prop |
 | view | `reported` | `[[class, event, prop], …]`, by class (`"ui-protocol:text-input"`): the same for the nodes of one class. Only the gallery sessions have it, and an end that knows from its own table what each class reports has nothing to do with it |
@@ -328,6 +371,7 @@ A run end runs the conformance program, which the contract specifies: a window w
 | run | `advance` | `seconds`: a number | moves the run's clock |
 | run | `quit` | | ends the run |
 | view | `fire` | `path`: an array of keys; `event`: a name; `payload`: an array of wire values, optional | the user acts on the node at the key path |
+| view | `drop` | `source`: the key path of the node that is dragged; `path`: that of the node it is dropped on; `payload`: `[drag]`, or `[drag, position, key]` | the user drops one on the other: the event `drop` with that payload, position `on` and key null when they are left out. Only scripts of 1.2 have it |
 | view | `resend` | `id`: a number | sends an event again under its id, also one that has its result |
 | view | `note` | `path`; `data`: a flat array, name and wire value in turn | notes restoration state for a node |
 | view | `fact` | `name`, `value`: wire values | reports a view fact |
@@ -346,6 +390,8 @@ A run end runs the conformance program, which the contract specifies: a window w
 | `outbox` | the ids of the events that wait for the link, in order: `[2, 3]` |
 | `results` | every result taken since the view was made, once each, in the order it came, local ones (`gone`) included. The objects of a `results` message: `{"id": 2, "status": "refused", "reason": "disabled", "text": "…", "current": …}`; `id` and `status` always, the others when the result has them |
 | `rules` | the offline table the run sent last, the objects of a frame's `rules` in its order: `[{"handle": 2, "event": "change", "offline": "queue"}]`; `[]` when it is empty |
+| `assets` | `[[name, url], …]`, the assets it can load, in the order of the last `welcome`. Only scripts of 1.2 name it |
+| `classes` | `[[class, [ancestor, …]], …]`, for the classes in its tree the run told of. Only scripts of 1.2 name it |
 | `tree` | what the view shows, an array of root nodes; `[]` before the first tree |
 
 A node of `tree` is an object with exactly these members:
@@ -366,7 +412,7 @@ A step of `run/` and `view/` never names `tree`; the last step of a gallery sess
 
 A key path is the array of keys from a root node down: `["w", "name"]` is the child `"name"` of the root `"w"`. Every other key of the step is a pattern for the member of the state with that name.
 
-**5. The report.** The player stops at the first step that fails. The end conforms to wire 1.0 when every script of its side without a `minor` passes, and to 1.1 when those with `minor` 1 pass too. The scripts see the wire only. That a view shows neither its code nor its token, in a log, an error or its state, is a rule they cannot check: test it in the end's own language.
+**5. The report.** The player stops at the first step that fails. The end conforms to wire 1.0 when every script of its side without a `minor` passes, to 1.1 when those with `minor` 1 pass too, and to 1.2 when those of its side in `1.2/` do as well. The scripts see the wire only. That a view shows neither its code nor its token, in a log, an error or its state, is a rule they cannot check: test it in the end's own language.
 
 In Lisp `(ui-wire.conformance:run-conformance-script pathname)` plays a script against the reference end, and `:harness` puts another end under test. `conformance-report-passed-p` says whether it passed; `conformance-report-failures` has `(:step N :expected E :got G)`, steps counted from 0. `G` is the message or the state as JSON. For an `expect` it is `NIL` when nothing came and `:CLOSED` when the channel is closed. It is a string, the text of the error, when a method of the harness signalled or the step is of no known kind.
 

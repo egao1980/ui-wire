@@ -31,6 +31,13 @@ USE-VALUE: a code in its place), :NOT-A-STRING (a view's token or pairing code; 
 USE-VALUE: a string), :URL (the URL has a fragment already), :RANDOM (the random source did
 not give the octets). It does not hold what the function was handed, which may be a secret."))
 
+(define-condition wire-asset-error (wire-error)
+  ((name :initarg :name :reader wire-error-asset :documentation "The name of the asset."))
+  (:documentation "MAKE-WIRE-ENDPOINT does not tell views of the asset NAME. Reasons: :NAME (no
+string, or an empty one), :URL (not an address a view may be told: see MAKE-WIRE-ENDPOINT).
+Restarts: USE-VALUE, another URL (reason :URL); CONTINUE, leave the asset out. The URL is not
+in the report: it may hold a secret."))
+
 (define-condition wire-refused (wire-error)
   ((versions :initarg :versions :initform nil :reader wire-error-versions))
   (:documentation "The run end refused the view's hello. Signalled from WIRE-VIEW-PUMP with
