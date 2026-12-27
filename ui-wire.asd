@@ -1,5 +1,5 @@
 (defsystem "ui-wire"
-  :version "0.9.0"
+  :version "0.10.0"
   :description "The versioned wire between a ui-protocol run and a view that is not Lisp or not in the same image: messages, their JSON encoding, at-most-once events with acknowledgements, resync, credentials and pairing, and a conformance suite for both ends (slice UW)"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -163,6 +163,7 @@
                ;; 0.9.0, wire 1.2.
                (:file "older-ends-test")
                (:file "wire-1-2-test")
+               (:file "limits-test")
                (:static-file "older-ends.txt"))
   :perform (test-op (o c)
                     ;; RUN-SUITE, not RUN: ROVE:RUN calls LOAD-SYSTEM, a recursive OPERATE
@@ -173,13 +174,13 @@
 ;;; The wire over a WebSocket (ui-wire#3; cl-stack ui.md, "ui-wire/ws contract").
 ;;; The component list is a skeleton: add files after the package.
 (defsystem "ui-wire/ws"
-  :version "0.9.0"
+  :version "0.10.0"
   :description "ui-wire over a WebSocket: a wire-channel on a ws-protocol connection, a dial for a view, a listener for an endpoint"
   :author "Nikolai Matiushev"
   :license "MIT"
   :depends-on ("ui-wire"
-               (:version "ws-protocol" "0.9.0")
-               (:version "ws-backend-websocket-driver" "0.12.0")
+               (:version "ws-protocol" "0.10.0")
+               (:version "ws-backend-websocket-driver" "0.14.0")
                "ws-backend-websocket-driver/server"
                (:version "http-server-protocol" "0.9.0")
                "http-server-backend-hunchentoot"
@@ -200,6 +201,7 @@
   :depends-on ("ui-wire/ws" "ui-wire/conformance"
                (:version "ui-protocol" "0.7.0") "ui-protocol/headless"
                "bordeaux-threads"
+               "usocket"
                (:version "rove" "0.15.1") (:version "rove-fixtures" "0.1.2"))
   :pathname "tests/ws"
   :serial t
@@ -208,7 +210,8 @@
                (:file "ws-listener-test")
                (:file "ws-cleartext-test")
                (:file "ws-review-test")
-               (:file "ws-session-test"))
+               (:file "ws-session-test")
+               (:file "ws-limits-test"))
   :perform (test-op (o c)
                     (unless (symbol-call :rove :run-suite :ui-wire/ws/tests)
                       (error "tests failed for ~A" (component-name c)))))
