@@ -1,5 +1,5 @@
 (defsystem "ui-wire"
-  :version "0.7.0"
+  :version "0.8.0"
   :description "The versioned wire between a ui-protocol run and a view that is not Lisp or not in the same image: messages, their JSON encoding, at-most-once events with acknowledgements, resync, credentials and pairing, and a conformance suite for both ends (slice UW)"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -56,6 +56,13 @@
                 :pathname "tests/conformance"
                 :components
                         ((:static-file "protocol.json")
+                         (:static-file "values.json")
+                         (:module "gallery"
+                          :components ((:static-file "counter.json") (:static-file "form.json")
+                                       (:static-file "todo.json") (:static-file "browser.json")
+                                       (:static-file "windows.json") (:static-file "clock.json")
+                                       (:static-file "unlabelled.json") (:static-file "catalog.json")
+                                       (:static-file "vocabulary.json") (:static-file "selection.json")))
                          (:module "run"
                           :components
                                   ((:static-file "ack-watermark.json") (:static-file "at-most-once.json")
@@ -93,8 +100,20 @@
                                    (:static-file "session-expired.json")
                                    (:static-file "session-revoked.json")))))))
 
+(defsystem "ui-wire/sessions"
+  :description "Records the gallery of ui-protocol as scripts of ui-wire's conformance suite for a view end"
+  :author "Nikolai Matiushev"
+  :license "MIT"
+  :depends-on ("ui-wire" (:version "ui-protocol" "0.14.0") "ui-protocol/headless" "ui-protocol/gallery"
+               (:version "json-protocol" "0.17.0"))
+  :pathname "sessions"
+  :serial t
+  :components ((:file "package")
+               (:file "sessions")))
+
 (defsystem "ui-wire/tests"
   :depends-on ("ui-wire" "ui-wire/conformance"
+               "ui-wire/sessions"
                (:version "ui-protocol" "0.14.0") "ui-protocol/headless" "ui-protocol/gallery"
                (:version "json-protocol" "0.17.0")
                (:version "logic-protocol" "0.8.1")
@@ -126,7 +145,8 @@
                (:file "pairing-review-test")
                (:file "secret-wire-test")
                ;; 0.7.0: the view end of wire 1.1.
-               (:file "view-pairing-test"))
+               (:file "view-pairing-test")
+               (:file "suite-data-test"))
   :perform (test-op (o c)
                     ;; RUN-SUITE, not RUN: ROVE:RUN calls LOAD-SYSTEM, a recursive OPERATE
                     ;; inside this perform. TEST-OP already loaded the system.
@@ -136,7 +156,7 @@
 ;;; The wire over a WebSocket (ui-wire#3; cl-stack ui.md, "ui-wire/ws contract").
 ;;; The component list is a skeleton: add files after the package.
 (defsystem "ui-wire/ws"
-  :version "0.7.0"
+  :version "0.8.0"
   :description "ui-wire over a WebSocket: a wire-channel on a ws-protocol connection, a dial for a view, a listener for an endpoint"
   :author "Nikolai Matiushev"
   :license "MIT"

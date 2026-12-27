@@ -128,10 +128,11 @@ such as :CLOSED, :EXPIRED or :REVOKED; or NIL."))
   "A view that speaks the wire, link :AWAY until WIRE-VIEW-CONNECT.
 
 ID, CLASS, ROOT, PRINCIPAL, TOKEN, VERSIONS (majors) and CAPABILITIES (a plist) go into
-its hello. REPORTS: an alist of an event and the prop whose value it reports, as
-((:change . :value)). ADMISSION-RULES: see WIRE-ADMISSION-RULES. MAX-MESSAGE-SIZE: the
-characters an inbound message may have, NIL for any number; a longer one is malformed and
-is not decoded.
+its hello. REPORTS: which prop an event reports the new value of, so that the view shows it
+at once: an alist of events and props, as ((:change . :value)), or a function of a node's
+class and the event that returns the prop or NIL. ADMISSION-RULES: see WIRE-ADMISSION-RULES.
+MAX-MESSAGE-SIZE: the characters an inbound message may have, NIL for any number; a longer
+one is malformed and is not decoded.
 
 MINOR: 1 makes it an end of wire 1.1, which is told that its credential is :EXPIRED or
 :REVOKED; 0, the default without PAIRING, an end of 1.0. PAIRING: a pairing code as the
@@ -287,6 +288,13 @@ The pairing code of a view goes on its first channel only."
     (set-prop node (event-prop event) (first (event-payload event))))
   (list :id (event-id event) :status (if (eq status :waiting) :queued status)))
 
+(defun reported-prop (view class event)
+  "The prop whose new value EVENT of a node of CLASS reports, or NIL."
+  (let ((reports (view-reports view)))
+    (if (functionp reports)
+        (funcall reports class event)
+        (cdr (assoc event reports)))))
+
 (defun wire-view-fire (view key-path event &rest payload)
   "The user makes EVENT with PAYLOAD on the node at KEY-PATH (rule 3). Connected: it is
 sent, (:id N :status :sent). Away, the offline table decides: (:id N :status :queued),
@@ -298,7 +306,7 @@ detached view: reason :DETACHED."
                                       :text (format nil "no node at ~S" key-path))))
          (new (make-event (1+ (hash-table-count (view-history view))) (wire-view-commit view)
                           (node-handle node) event payload
-                          (and payload (cdr (assoc event (view-reports view))))
+                          (and payload (reported-prop view (node-class node) event))
                           key-path (node-class node))))
     (if (say-now view (encode-message (list :type :events :events (list (event-message new)))))
         (keep-event view node new :sent)
