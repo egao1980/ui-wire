@@ -321,7 +321,7 @@ In a pattern `{"$any": true}` matches anything, `{"$bind": "x"}` matches and rem
 
 A session is a script as any other, and one player plays them all. It needs two things more of a view's harness: the `setup` key `reported`, and `tree` in a `state` step, which the last step names. They were recorded by `ui-wire/sessions`: `(ui-wire.sessions:write-gallery-sessions)` writes them again, `(record-gallery-session :form)` returns one as data, and a name that is no session signals `gallery-session-unknown` (`use-value`: another name). Their views are of wire 1.0.
 
-`workbench` and `dialog` have a class of another library, `ui-layout:constrained`, with constraints among its props, and the sizes a view reports as facts (`do` `fact`). An end takes `ui-layout` into its list of packages (below) and shows the node's children as best it can. In Lisp, load `ui-layout` first, or the class is an unknown symbol. The rectangles that the constraints give are in neither session: they do not reach a view yet ([ui-layout#4](https://github.com/egao1980/ui-layout/issues/4)).
+`workbench` and `dialog` have a class of another library, `ui-layout:constrained`, with constraints among its props, and the sizes a view reports as facts (`do` `fact`). The names of some constraints are symbols of the package `ui-layout/gallery`. An end takes `ui-layout` and `ui-layout/gallery` into its list of packages (below) and shows the node's children as best it can. In Lisp, load the system `ui-layout/gallery` first, or these are unknown symbols and both scripts fail. The rectangles that the constraints give are in neither session: they do not reach a view yet ([ui-layout#4](https://github.com/egao1980/ui-layout/issues/4)).
 
 ### What an end that is not Lisp does
 
