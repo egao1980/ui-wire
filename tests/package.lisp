@@ -2,6 +2,7 @@
   (:use #:cl #:rove)
   (:import-from #:rove-fixtures #:deffixture #:with-fixtures #:yield)
   (:local-nicknames (#:wire #:ui-wire) (#:conf #:ui-wire.conformance)
+                    (#:sessions #:ui-wire.sessions)
                     (#:ui #:ui-protocol) (#:hl #:stack-ui-headless)
                     (#:gallery #:stack-ui-gallery)
                     (#:json #:json-protocol) (#:logic #:logic-protocol)

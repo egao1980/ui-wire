@@ -4,7 +4,7 @@ The versioned wire between a [ui-protocol](https://github.com/egao1980/ui-protoc
 
 Contract: [ui.md, UW contract](https://github.com/egao1980/cl-stack/blob/main/docs/capabilities/ui.md#uw-contract).
 
-**Status:** 0.7.0. Both ends speak wire version 1.1 (credentials and pairing). The run end serves ends of 1.0; the view end is one of 1.0 unless it is given a pairing code or `:minor 1`. The channels (memory, streams, WebSocket) and the conformance suite, with scripts of 1.0 for both ends and of 1.1 for the view end, are built and pass their tests.
+**Status:** 0.8.0. Both ends speak wire version 1.1 (credentials and pairing). The run end serves ends of 1.0; the view end is one of 1.0 unless it is given a pairing code or `:minor 1`. The channels (memory, streams, WebSocket) and the conformance suite, with scripts of 1.0 for both ends and of 1.1 for the view end, are built and pass their tests.
 
 ## What the wire is
 
@@ -34,6 +34,7 @@ Lisp data travels as JSON by one table (a keyword is `{"$kw":"name"}`, a symbol 
 |--------|---------|-------|
 | `ui-wire` | `ui-wire` (nickname `stack-ui-wire`) | values and messages, the version rule, the admission rules, channels, the run end (`wire-endpoint`), the view end (`wire-view`), conditions |
 | `ui-wire/conformance` | `ui-wire.conformance` | the conformance program, the script runner, the data files |
+| `ui-wire/sessions` | `ui-wire.sessions` | records ui-protocol's gallery as scripts for a view end |
 | `ui-wire/ws` | `ui-wire.ws` (nickname `stack-ui-wire-ws`) | the wire over a WebSocket: the channel, the dial, the listener |
 | `ui-wire/tests`, `ui-wire/ws/tests` | the same names | the Rove tests |
 
@@ -220,6 +221,10 @@ Not built: `wss` in the listener's own server, which speaks cleartext (mount `wi
 - `protocol.json`: the version, the message table (each key in the order it is written), the reserved types, the reasons, and the admission table: what an end does with a message of a type in a state.
 - `run/*.json`: 25 scripts for an implementation of the **run end**. The suite plays the view.
 - `view/*.json`: 25 scripts for an implementation of the **view end**. The suite plays the run. The ten whose `setup` has a `minor` are of wire 1.1; an end of 1.0 leaves them out.
+- `gallery/*.json`: 10 more scripts for a view end, the programs of ui-protocol's gallery run with their scripts. They have the frames of the whole vocabulary; the scripts of `view/` use four classes.
+- `values.json`: the value table as vectors, for the codec of an end.
+
+`(conformance-scripts)`, `(conformance-gallery-sessions)` and `(conformance-value-vectors)` give their pathnames.
 
 A script is `{"name", "end", "about", "setup", "steps"}`. Each step is one of:
 
@@ -233,6 +238,38 @@ A script is `{"name", "end", "about", "setup", "steps"}`. Each step is one of:
 | `{"state": {…}}` | the harness reports its state and it matches |
 
 In a pattern `{"$any": true}` matches anything, `{"$bind": "x"}` matches and remembers, `{"$ref": "x"}` is the remembered value (also in `send`), `null` also matches a key that is not there, an array matches in full, and keys the pattern leaves out are not compared.
+
+### The value vectors
+
+`values.json` has three arrays. `json` is always a string: the JSON text of one wire value.
+
+- `both`: `{"json", "is"}`. The end reads the text as what `is` says, and writes that value as this JSON again. Compare JSON values, not texts: an end may write a number or an escape another way.
+- `read`: `{"json", "is"}`. The end takes it, and would write the value in another form.
+- `refused`: `{"json", "reason"}`. The end refuses it. `malformed` holds for every end. `unknown-symbol` is a symbol that does not exist where it is read; what an end without Lisp symbols does is under "What an end that is not Lisp does".
+
+`is` is an array, a kind and what belongs to it:
+
+| `is` | Value |
+|------|-------|
+| `["nil"]`, `["true"]` | NIL, T |
+| `["string", s]`, `["character", s]` | the text |
+| `["integer", s]`, `["float", s]` | the number in decimal, a string: no reader of the file rounds it |
+| `["ratio", n, d]` | two integers as above, in lowest terms, `d` above 0 |
+| `["keyword", name]`, `["symbol", package, name]` | the names as Lisp has them, `"ON-CHANGE"`; the package is null for a symbol without one. An end that keeps names as the wire writes them compares by the name rule: lower case on the wire is upper case in Lisp, and what follows a `|` is exact |
+| `["list", …]`, `["vector", …]` | descriptions of the items |
+| `["cons", a, b]` | descriptions of the two parts; `b` is no list |
+
+### The gallery sessions
+
+A session is a script as any other, and one player plays them all. It needs two things more of a view's harness: the `setup` key `reported`, and `tree` in a `state` step, which the last step names. They were recorded by `ui-wire/sessions`: `(ui-wire.sessions:write-gallery-sessions)` writes them again, `(record-gallery-session :form)` returns one as data, and a name that is no session signals `gallery-session-unknown` (`use-value`: another name). Their views are of wire 1.0.
+
+### What an end that is not Lisp does
+
+- **Classes and packages.** It has no packages to look a symbol up in, so it carries a list of those whose classes it takes: `ui-protocol`, and the libraries it has widgets for. A `create` of a class of another package is malformed: answer `error` `malformed`, leave the frame out and `resync` (`view/unknown-message.json`). A class it does not know of a package on its list is none: show it as best it can, with its children. The wire does not send the list.
+- **`null` and `false`.** NIL is written `null`. An end takes `false` for it and never writes it.
+- **Numbers.** An integer and a float are two kinds here (`2` and `2.0`). An end whose language has one number type, such as JavaScript, cannot keep them apart, and may write `2` where it read `2.0`; it passes the vectors but for that kind. So a program takes an integer where an event reports a real: a slider's `change`.
+- **A `welcome` with no frame** leaves the view without a commit, and its next `hello` says none (`view/hello.json`).
+- **Over a WebSocket** the subprotocol is `ui-wire.1`.
 
 ### Running the scripts against an end in another language
 
@@ -266,6 +303,7 @@ Two programs take part. The **player** reads a script, plays the steps in order 
 | view | `pairing` | the pairing code the person typed, a string. Its first hello says it |
 | view | `versions` | the majors it speaks, an array of numbers |
 | view | `reports` | `[[event, prop], …]`, two names each: `[["change", "value"]]` says that the first payload value of `change` is the new `value` of the node, so the view shows it at once. Without the key no event reports a prop |
+| view | `reported` | `[[class, event, prop], …]`, by class (`"ui-protocol:text-input"`): the same for the nodes of one class. Only the gallery sessions have it, and an end that knows from its own table what each class reports has nothing to do with it |
 
 A run end runs the conformance program, which the contract specifies: a window with a name field, a save button, a counter and an ask button.
 
@@ -321,7 +359,7 @@ A node of `tree` is an object with exactly these members:
 
 `class` and `key` are wire values. The key of a node came in the `keys` of the frame that created it. `props` is a flat array, a prop name and its wire value in turn. The children are in the order they are shown.
 
-A step never names `tree`. It names two things the player looks up in it:
+A step of `run/` and `view/` never names `tree`; the last step of a gallery session does, in full. The others name two things the player looks up in it:
 
 - `values`: `[[key-path, prop, value], …]`. The node at the key path exists and the prop matches the value, a pattern. A prop the node does not have is null.
 - `missing`: `[key-path, …]`. There is no node at the key path.

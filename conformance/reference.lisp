@@ -88,9 +88,21 @@ headless run behind an endpoint."))
       (list (ui-wire:wire-keyword (elt tree 0)) (elt tree 1))))
 
 (defun reports-datum (tree)
+  "[[event, prop], ...] for :REPORTS."
   (map 'list (lambda (pair)
                (cons (ui-wire:wire-keyword (elt pair 0)) (ui-wire:wire-keyword (elt pair 1))))
        tree))
+
+(defun reported-function (tree)
+  "[[class, event, prop], ...] for :REPORTS: a class by its wire name, \"package:name\"."
+  (let ((rows (map 'list (lambda (row)
+                           (list (ui-wire:wire-datum (list (cons "$sym" (elt row 0))))
+                                 (ui-wire:wire-keyword (elt row 1))
+                                 (ui-wire:wire-keyword (elt row 2))))
+                   tree)))
+    (lambda (class event)
+      (third (find-if (lambda (row) (and (eq (first row) class) (eq (second row) event)))
+                      rows)))))
 
 (defmethod initialize-instance :after ((harness view-harness) &key setup)
   (setf (harness-view harness)
@@ -102,7 +114,8 @@ headless run behind an endpoint."))
                                       ("minor" :minor ,#'identity)
                                       ("pairing" :pairing ,#'identity)
                                       ("versions" :versions ,#'ui-wire:wire-datum)
-                                      ("reports" :reports ,#'reports-datum))))))
+                                      ("reports" :reports ,#'reports-datum)
+                                      ("reported" :reports ,#'reported-function))))))
 
 (defmethod conformance-connect ((harness view-harness))
   (multiple-value-bind (ours theirs) (ui-wire:make-memory-channel-pair)

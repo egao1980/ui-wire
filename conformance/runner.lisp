@@ -5,13 +5,29 @@
 ;;; under test settles after every step that can give it work, so a view acknowledges
 ;;; each message a script sends on its own.
 
+(defun data-files (component)
+  "The pathnames of the files of COMPONENT, a module of the suite's data."
+  (mapcar #'asdf:component-pathname
+          (asdf:component-children
+           (asdf:find-component "ui-wire/conformance" (list "data" component)))))
+
 (defun conformance-scripts (&key end)
-  "The pathnames of the scripts, of END (:RUN or :VIEW) or of both."
+  "The pathnames of the scripts, of END (:RUN or :VIEW) or of both. The gallery sessions are
+not among them: see CONFORMANCE-GALLERY-SESSIONS."
   (check-type end (member nil :run :view))
-  (loop with data = (asdf:find-component "ui-wire/conformance" "data")
-        for name in (if end (list end) '(:run :view))
-        for module = (asdf:find-component data (string-downcase name))
-        append (mapcar #'asdf:component-pathname (asdf:component-children module))))
+  (loop for name in (if end (list end) '(:run :view))
+        append (data-files (string-downcase name))))
+
+(defun conformance-gallery-sessions ()
+  "The pathnames of the gallery sessions: scripts for a view end, each a program of
+ui-protocol's gallery run with its script. A view needs more classes for them than for
+the scripts of CONFORMANCE-SCRIPTS, and the setup key \"reported\"."
+  (data-files "gallery"))
+
+(defun conformance-value-vectors ()
+  "The pathname of values.json, the value table as vectors."
+  (asdf:component-pathname
+   (asdf:find-component "ui-wire/conformance" '("data" "values.json"))))
 
 (defstruct (conformance-report (:constructor make-report (script failures)))
   "What came of a script: its name, and the failures, (:step N :expected E :got G) each."

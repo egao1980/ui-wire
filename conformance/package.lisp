@@ -7,6 +7,7 @@ runner for both ends and the harness protocol an implementation under test answe
    #:conformance-program #:make-conformance-run
    ;; scripts and reports
    #:conformance-scripts #:run-conformance-script
+   #:conformance-gallery-sessions #:conformance-value-vectors
    #:conformance-report-passed-p #:conformance-report-failures #:conformance-report-script
    ;; the harness protocol
    #:conformance-connect #:conformance-break #:conformance-do
