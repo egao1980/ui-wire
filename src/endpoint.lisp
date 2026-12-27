@@ -27,6 +27,12 @@ no secret."))
 (defgeneric wire-endpoint-max-message-size (endpoint)
   (:documentation "The characters a message to ENDPOINT may have, or NIL for any number."))
 
+(defgeneric wire-endpoint-assets (endpoint)
+  (:documentation "The assets ENDPOINT declares, (name . url) each, in the order of :ASSETS: what the
+restarts of WIRE-ASSET-ERROR made of them, and what a view of wire 1.2 is told. A server that
+puts a page beside the wire reads there which origins the page has to fetch from. Not to be
+modified."))
+
 (defgeneric wire-connection-state (connection)
   (:documentation "The state of CONNECTION: :HANDSHAKE, :ATTACHED or :CLOSED."))
 
@@ -46,7 +52,7 @@ attach, with no store, and when :AUTHENTICATE accepted the hello."))
    (credentials :initarg :credentials :reader wire-endpoint-credentials)
    (attach-policy :initarg :attach-policy :reader endpoint-attach-policy
                   :documentation "The rules that admit a hello, the program's among them.")
-   (assets :initarg :assets :reader endpoint-assets
+   (assets :initarg :assets :reader wire-endpoint-assets
            :documentation "What a view of 1.2 is told of assets, (name . url) each.")
    (versions :initarg :versions :reader endpoint-versions :documentation "The majors it speaks.")
    (program :initarg :program :reader endpoint-program)
@@ -379,7 +385,7 @@ the stack, and is asked for from there."
                  :credential token
                  :expires (and token (credential-life (connection-credential connection)))
                  :assets (and (speaks-minor-p connection 2)
-                              (loop for (name . url) in (endpoint-assets endpoint)
+                              (loop for (name . url) in (wire-endpoint-assets endpoint)
                                     collect (list name url))))))))
 
 (defun frame-keys (run ops)

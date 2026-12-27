@@ -114,6 +114,21 @@
                '(("bad" "http://localhost:8080/bad.png")
                  ("logo" "https://assets.example/logo.png"))))))
 
+(deftest an-endpoint-says-what-assets-it-declares
+  (ok (equal (wire:wire-endpoint-assets (endpoint-with (list *logo*))) (list *logo*)))
+  (ok (null (wire:wire-endpoint-assets (endpoint-with '()))))
+  (testing "after the restarts"
+    (flet ((declared (restart &rest arguments)
+             (wire:wire-endpoint-assets
+              (handler-bind ((wire:wire-asset-error
+                               (lambda (condition)
+                                 (declare (ignore condition))
+                                 (apply #'invoke-restart restart arguments))))
+                (endpoint-with (list (cons "bad" "/srv/logo.png") *logo*))))))
+      (ok (equal (declared 'continue) (list *logo*)))
+      (ok (equal (declared 'use-value "http://localhost:8080/bad.png")
+                 (list (cons "bad" "http://localhost:8080/bad.png") *logo*))))))
+
 (deftest a-view-looks-an-asset-up
   (multiple-value-bind (view peer) (view-with-peer :minor 2)
     (hear peer)
