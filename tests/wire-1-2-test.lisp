@@ -91,6 +91,61 @@
                          (search url (princ-to-string condition)))))
           (format nil "~S is refused and not repeated" url)))))
 
+;;; 0.15.0 (#41): what serves a page writes the origins of the assets into its policy header,
+;;; where a semicolon ends a directive.
+
+(defun refused-url-p (url)
+  (handler-case (progn (endpoint-with (list (cons "logo" url))) nil)
+    (wire:wire-asset-error (condition)
+      (and (eq (wire:wire-error-reason condition) :url)
+           (not (search url (princ-to-string condition)))))))
+
+(deftest an-asset-has-a-host-that-is-one
+  (loop for (what . char) in (list '("a semicolon" . #\;) '("a comma" . #\,) '("a space" . #\Space)
+                                   '("a quote" . #\") '("an apostrophe" . #\') '("a star" . #\*)
+                                   '("a line feed" . #\Newline) '("a return" . #\Return)
+                                   '("a tab" . #\Tab) (cons "a null" (code-char 0))
+                                   (cons "a delete" (code-char 127)) (cons "a next line" (code-char 133))
+                                   (cons "a line separator" (code-char #x2028))
+                                   (cons "a no-break space" (code-char 160))
+                                   (cons "a fullwidth semicolon" (code-char #xFF1B))
+                                   (cons "a Greek question mark" (code-char #x37E))
+                                   '("a less-than" . #\<) '("a percent" . #\%) '("a bar" . #\|)
+                                   '("a brace" . #\{) '("an equals sign" . #\=) '("a dollar" . #\$))
+        do (dolist (form '("https://assets.example~A/logo.png" "https://~Aassets.example/logo.png"
+                           "https://assets~A script-src.example/logo.png"
+                           "https://assets.example:8443~A/logo.png" "https://assets.example~A:8443/logo.png"
+                           "https://[::1~A]/logo.png" "https://[::1]~A/logo.png"
+                           "https://bücher~A.example/logo.png"))
+             (ok (refused-url-p (format nil form char)) (format nil "~A in ~S" what form))))
+  (dolist (url '("https://assets%3b.example/logo.png" "https://assets.example:port/logo.png"
+                 "https://assets.example:80:81/logo.png" "https://assets.example:-1/logo.png"
+                 "https://assets.example:65536/logo.png"
+                 "https://[::1/logo.png" "https://::1/logo.png" "https://[::1::2]/logo.png"
+                 "https://[assets.example]/logo.png" "https://[]/logo.png" "https://./logo.png"
+                 "https://assets..example/logo.png" "https://.example/logo.png"))
+    (ok (refused-url-p url) url)))
+
+(deftest-parametrize a-valid-host-is-told-as-it-was
+    ((url) :ids ("a name" "capitals" "a port" "an empty port" "no path" "one label" "an underscore"
+                 "a hyphen" "two hyphens" "digits" "a trailing dot" "a trailing dot and a port"
+                 "IPv4" "IPv4 and a port" "IPv6" "IPv6 and a port" "IPv6 around IPv4"
+                 "German" "Chinese" "Arabic" "an ideographic dot" "Punycode" "an odd path")
+     ("https://assets.example/logo.png") ("HTTPS://Assets.Example/Logo.png")
+     ("https://assets.example:8443/logo.png") ("https://assets.example:/logo.png")
+     ("https://assets.example") ("http://localhost/logo.png") ("http://my_assets/logo.png")
+     ("https://my-assets.example/logo.png") ("https://r3---sn.assets.example/logo.png")
+     ("https://1.assets.2example/logo.png") ("https://assets.example./logo.png")
+     ("https://assets.example.:8443/logo.png")
+     ("http://192.0.2.7/logo.png") ("http://192.0.2.7:8080/logo.png")
+     ("http://[2001:db8::7]/logo.png") ("http://[::1]:8080/logo.png")
+     ("http://[::ffff:192.0.2.7]/logo.png")
+     ("https://bücher.example/logo.png") ("https://中央大学.tw/logo.png")
+     ("https://مثال.example:8443/logo.png") ("https://中央。tw/logo.png")
+     ("https://xn--bcher-kva.example/logo.png") ("https://assets.example/a;b,c/'d'/\"e\"/*.png"))
+  (let ((assets (list (cons "logo" url))))
+    (ok (equal (wire:wire-endpoint-assets (endpoint-with assets)) assets))))
+
 (deftest an-asset-has-a-name
   (dolist (name '("" nil :logo))
     (ok (eq (handler-case (progn (endpoint-with (list (cons name (cdr *logo*)))) nil)
