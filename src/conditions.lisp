@@ -25,10 +25,11 @@
   (:documentation "CHANNEL-SEND on a channel that is closed."))
 
 (define-condition wire-credential-error (wire-error) ()
-  (:documentation "The credential store or PAIRING-URL cannot do what it was asked. Reasons:
-:UNKNOWN (restart CONTINUE: nothing is revoked), :NOT-A-CODE (restart USE-VALUE: a code in
-its place), :URL (the URL has a fragment already), :RANDOM (the random source did not give
-the octets). It does not hold what the function was handed, which may be a secret."))
+  (:documentation "The credential store, PAIRING-URL or MAKE-WIRE-VIEW cannot do what it was
+asked. Reasons: :UNKNOWN (restart CONTINUE: nothing is revoked), :NOT-A-CODE (restart
+USE-VALUE: a code in its place), :NOT-A-STRING (a view's token or pairing code; restart
+USE-VALUE: a string), :URL (the URL has a fragment already), :RANDOM (the random source did
+not give the octets). It does not hold what the function was handed, which may be a secret."))
 
 (define-condition wire-refused (wire-error)
   ((versions :initarg :versions :initform nil :reader wire-error-versions))

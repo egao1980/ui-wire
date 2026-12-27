@@ -99,6 +99,8 @@ headless run behind an endpoint."))
                                       ("class" :class ,#'ui-wire:wire-keyword)
                                       ("principal" :principal ,#'principal-datum)
                                       ("token" :token ,#'identity)
+                                      ("minor" :minor ,#'identity)
+                                      ("pairing" :pairing ,#'identity)
                                       ("versions" :versions ,#'ui-wire:wire-datum)
                                       ("reports" :reports ,#'reports-datum))))))
 

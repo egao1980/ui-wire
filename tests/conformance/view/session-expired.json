@@ -1,0 +1,15 @@
+{
+  "name": "session-expired",
+  "end": "view",
+  "about": "Wire 1.1. link detached with the reason expired: the credential the view attached with is dead, and its session ends with it. The view is detached, keeps its tree and does not come back by itself.",
+  "setup": {"minor": 1, "token": "mine"},
+  "steps": [
+    {"expect": {"type": "hello", "minor": 1, "token": "mine"}},
+    {"send": {"type": "welcome", "version": [1, 1], "run": "run-1", "view": 1, "class": "full", "commit": 1}},
+    {"send": {"type": "frame", "kind": "tree", "commit": 1, "seen": 0, "ops": [["create", 4, "ui-protocol:text", ["string", "0"]], ["insert", 0, 4, 0]], "keys": [[4, "count"]]}},
+    {"expect": {"type": "ack", "commit": 1}},
+    {"send": {"type": "link", "link": "detached", "reason": "expired"}},
+    {"expect-none": true},
+    {"state": {"link": "detached", "commit": 1, "values": [[["count"], "string", "0"]]}}
+  ]
+}

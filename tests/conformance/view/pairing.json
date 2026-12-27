@@ -1,0 +1,19 @@
+{
+  "name": "pairing",
+  "end": "view",
+  "about": "Wire 1.1. A hello that says a pairing code says it as it was typed, and names no token, view, run or commit, whatever the view was made with: the code decides alone. The credential of the welcome that answers it is the token of the view from now on: the return says it, and no code.",
+  "setup": {"minor": 1, "pairing": "k7qx 2m9d", "token": "an-old-token", "id": "an-old-id", "class": "compact"},
+  "steps": [
+    {"expect": {"type": "hello", "versions": [1], "class": "compact", "minor": 1, "pairing": "k7qx 2m9d", "token": null, "view": null, "run": null, "commit": null}},
+    {"expect-none": true},
+    {"send": {"type": "welcome", "version": [1, 1], "run": "run-1", "view": 7, "class": "compact", "commit": 1, "credential": "made-up-credential", "expires": 60}},
+    {"send": {"type": "frame", "kind": "tree", "commit": 1, "seen": 0, "ops": [["create", 4, "ui-protocol:text", ["string", "0"]], ["insert", 0, 4, 0]], "keys": [[4, "count"]]}},
+    {"expect": {"type": "ack", "commit": 1}},
+    {"state": {"link": "connected", "view": 7, "run": "run-1", "commit": 1}},
+    {"do": "break"},
+    {"state": {"link": "away"}},
+    {"do": "connect"},
+    {"expect": {"type": "hello", "versions": [1], "minor": 1, "token": "made-up-credential", "view": 7, "run": "run-1", "commit": 1, "pairing": null}},
+    {"expect-none": true}
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "name": "pairing-once",
+  "end": "view",
+  "about": "Wire 1.1. A code is said on one channel only. When that channel drops before the answer the code may be spent: the next hello has neither the code nor the token the code took the place of.",
+  "setup": {"minor": 1, "pairing": "K7QX-2M9D", "token": "an-old-token"},
+  "steps": [
+    {"expect": {"type": "hello", "minor": 1, "pairing": "K7QX-2M9D", "token": null}},
+    {"do": "break"},
+    {"state": {"link": "away"}},
+    {"do": "connect"},
+    {"expect": {"type": "hello", "versions": [1], "minor": 1, "pairing": null, "token": null}},
+    {"expect-none": true}
+  ]
+}
