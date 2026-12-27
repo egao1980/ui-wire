@@ -64,7 +64,9 @@
                                        (:static-file "todo.json") (:static-file "browser.json")
                                        (:static-file "windows.json") (:static-file "clock.json")
                                        (:static-file "unlabelled.json") (:static-file "catalog.json")
-                                       (:static-file "vocabulary.json") (:static-file "selection.json")))
+                                       (:static-file "vocabulary.json") (:static-file "selection.json")
+                                       ;; of ui-layout's gallery
+                                       (:static-file "workbench.json") (:static-file "dialog.json")))
                          (:module "1.2"
                           :components
                                   ((:module "run"
@@ -114,11 +116,13 @@
                                    (:static-file "session-revoked.json")))))))
 
 (defsystem "ui-wire/sessions"
-  :description "Records the gallery of ui-protocol as scripts of ui-wire's conformance suite for a view end"
+  :description "Records the galleries of ui-protocol and ui-layout as scripts of ui-wire's conformance suite for a view end"
   :author "Nikolai Matiushev"
   :license "MIT"
   :depends-on ("ui-wire" (:version "ui-protocol" "0.14.0") "ui-protocol/headless" "ui-protocol/gallery"
                (:version "json-protocol" "0.17.0"))
+               ;; 0.5.0: its two programs, :workbench and :dialog
+               (:version "ui-layout" "0.5.0") "ui-layout/gallery"
   :pathname "sessions"
   :serial t
   :components ((:file "package")
@@ -127,7 +131,8 @@
 (defsystem "ui-wire/tests"
   :depends-on ("ui-wire" "ui-wire/conformance"
                "ui-wire/sessions"
-               (:version "ui-protocol" "0.14.0") "ui-protocol/headless" "ui-protocol/gallery"
+               (:version "ui-protocol" "0.26.0") "ui-protocol/headless" "ui-protocol/gallery"
+               (:version "ui-layout" "0.5.0") "ui-layout/gallery"
                (:version "json-protocol" "0.17.0")
                (:version "logic-protocol" "0.8.1")
                (:version "policy-protocol" "0.8.1")
