@@ -62,6 +62,10 @@ attach, with no store, and when :AUTHENTICATE accepted the hello."))
               :documentation "The facts one view may have, or NIL.")
    (max-fact-size :initarg :max-fact-size :reader endpoint-max-fact-size
                   :documentation "The characters of the name and value of a fact, or NIL.")
+   (max-notes :initarg :max-notes :reader endpoint-max-notes
+              :documentation "The entries the record of one view may have, or NIL.")
+   (max-note-size :initarg :max-note-size :reader endpoint-max-note-size
+                  :documentation "The characters of the key path and state of a note, or NIL.")
    (after-turn :initarg :after-turn :reader endpoint-after-turn
                :documentation "The program's function that is called after each turn, or NIL.")
    (turn :initform nil :accessor endpoint-turn
@@ -136,7 +140,8 @@ view may never have read that frame, so a return does not count from it.")
                  :documentation "The commit of the frame that brought that table: a view with an
 older one may not have it.")
    (nodes :initform (make-hash-table) :reader transport-nodes
-          :documentation "The handles of the nodes the view was sent and still has.")
+          :documentation "Handle -> the handle of its parent, 0 at the top: the nodes the view was
+sent and still has.")
    (misplaced :initform (make-hash-table) :reader transport-misplaced
               :documentation "Whether each event with a source was refused for it, by its id, until
 the view acknowledges the result.")
@@ -166,6 +171,7 @@ across channels."))
                                  (admission-rules (wire-admission-rules))
                                  (max-message-size *max-message-size*)
                                  (max-facts 1024) (max-fact-size 4096)
+                                 (max-notes 1024) (max-note-size 65536)
                                  after-turn)
   "The run end of the wire for RUN.
 
@@ -183,6 +189,11 @@ MAX-FACTS: the facts one view may have at a time, NIL for any number. MAX-FACT-S
 characters of the name and the value of one, as JSON. A fact beyond either is not taken and
 is answered with one error, reason malformed, for the message. Each new fact costs the run
 more than the one before it, whichever view reports it.
+MAX-NOTES: the entries the restoration record of one view may have for the view to add another,
+NIL for any number. MAX-NOTE-SIZE: the characters of the key path and the state of one, as
+JSON. At the limit an entry whose node the view does not have makes room, the first reported
+one; with none, the note is not taken and is answered as a fact is. What the record has stays,
+and no other view's record is touched.
 
 ASSETS: an alist of asset names, as an IMAGE or an ICON has them, and URLs. Every view of
 wire 1.2 is told the whole table in its welcome, whatever part of the program it shows. An
@@ -200,6 +211,8 @@ or asked for a frame again, whose facts have been heard by then."
   (check-type max-message-size size-limit)
   (check-type max-facts size-limit)
   (check-type max-fact-size size-limit)
+  (check-type max-notes size-limit)
+  (check-type max-note-size size-limit)
   (check-type after-turn (or null function symbol))
   (make-instance 'wire-endpoint :run run
                                 :run-id (or run-id (fresh-run-id))
@@ -211,6 +224,7 @@ or asked for a frame again, whose facts have been heard by then."
                                 :program (admission-program :run admission-rules)
                                 :max-message-size max-message-size
                                 :max-facts max-facts :max-fact-size max-fact-size
+                                :max-notes max-notes :max-note-size max-note-size
                                 :after-turn after-turn))
 
 (defun wire-endpoint-authenticated-p (endpoint)
@@ -478,10 +492,11 @@ when it says nothing the run can read, or is no view of 1.2."
   "The view of TRANSPORT was sent OPS."
   (let ((nodes (transport-nodes transport)))
     (unless (eq kind :ops) (clrhash nodes))
-    (loop for (kind handle) in ops
+    (loop for (kind . arguments) in ops
           do (case kind
-               (:create (setf (gethash handle nodes) t))
-               (:destroy (remhash handle nodes))))))
+               (:create (setf (gethash (first arguments) nodes) 0))
+               (:insert (setf (gethash (second arguments) nodes) (first arguments)))
+               (:destroy (remhash (first arguments) nodes))))))
 
 (defun end-turn (endpoint)
   "UI thread, outside a commit: call the program's AFTER-TURN when something passed. The views
@@ -961,6 +976,12 @@ is left out: NIL would say that the value is NIL."
      ((or ui-protocol:ui-error type-error) ()
        (say ,connection (notice :malformed ,message)))))
 
+(defun refuse-excess (connection message why)
+  "Answer MESSAGE, of which something was not taken because of a limit: WHY."
+  (let ((answer (notice :malformed message)))
+    (setf (getf answer :text) why)
+    (say connection answer)))
+
 ;;; ---- Facts ----
 
 (defun refused-fact (connection name value)
@@ -993,10 +1014,7 @@ always go."
                       (if value
                           (setf (gethash name facts) value)
                           (remhash name facts)))))
-        finally (when why-not
-                  (let ((answer (notice :malformed message)))
-                    (setf (getf answer :text) why-not)
-                    (say connection answer)))))
+        finally (when why-not (refuse-excess connection message why-not))))
 
 ;;; ---- Restoration ----
 ;;;
@@ -1036,22 +1054,113 @@ record too: what it says of an entry nobody wrote since is newer."
             when (equal state (noted-state key-path record))
               do (setf (gethash key-path (transport-taken transport)) (cons state state))))))
 
+(defun sent-key-paths (connection)
+  "The key paths of the nodes the view of CONNECTION has, reversed, as the keys of a table."
+  (let* ((run (connection-run connection))
+         (nodes (transport-nodes (connection-transport connection)))
+         (above (rest (reverse (ui-protocol:ui-view-root run (wire-connection-view connection)))))
+         (known (make-hash-table))
+         (paths (make-hash-table :test #'equal)))
+    (labels ((path (handle)
+               (if (eql handle 0)
+                   above
+                   (or (gethash handle known)
+                       (setf (gethash handle known)
+                             (cons (ui-protocol:ui-handle-key run handle)
+                                   (path (gethash handle nodes 0))))))))
+      (loop for handle being the hash-keys of nodes
+            do (setf (gethash (path handle) paths) t)))
+    paths))
+
+(defun within-limits (connection entries record)
+  "What of ENTRIES, which the view said, goes into RECORD; the key paths of RECORD that make
+room for it; and why the rest does not, or NIL. An entry RECORD has may always change or go. A
+new one beyond the limit takes the place of the first whose node the view does not have. On a
+return one that has no node itself takes no place and is no news: view and run may have
+forgotten different ones."
+  (let* ((endpoint (connection-endpoint connection))
+         (most (endpoint-max-notes endpoint))
+         (size (endpoint-max-note-size endpoint))
+         ;; The keys are reversed: EQUAL's hash reads the first few elements of a list only.
+         (held (make-hash-table :test #'equal))
+         (named (make-hash-table :test #'equal))
+         (nodes nil)
+         (gone :unknown)
+         (freed '())
+         (why nil))
+    (loop for (key-path) in record do (setf (gethash (reverse key-path) held) t))
+    (loop for (key-path) in entries do (setf (gethash (reverse key-path) named) t))
+    (labels ((there-p (path)
+               (gethash path (or nodes (setf nodes (sent-key-paths connection)))))
+             (free-one ()
+               (when (eq gone :unknown)
+                 (setf gone (loop for (key-path) in record
+                                  for path = (reverse key-path)
+                                  unless (or (gethash path named) (there-p path))
+                                    collect key-path)))
+               (when gone
+                 (remhash (reverse (first gone)) held)
+                 (push (pop gone) freed)))
+             (taken-p (key-path state)
+               (let ((path (reverse key-path)))
+                 (cond ((null state) (remhash path held) t)
+                       ((and size (> (length (json-protocol:encode (wire-value (cons key-path state))))
+                                     size))
+                        (setf why (format nil "a note may have ~D characters" size))
+                        nil)
+                       ((or (null most)
+                            (gethash path held)
+                            (< (hash-table-count held) most)
+                            (and (or (there-p path) (not (connection-returning connection)))
+                                 (free-one)))
+                        (setf (gethash path held) t))
+                       ((or (there-p path) (not (connection-returning connection)))
+                        (setf why (format nil "a view may have ~D notes" most))
+                        nil)))))
+      (values (loop for entry in entries
+                    when (taken-p (first entry) (rest entry))
+                      collect entry)
+              freed
+              why))))
+
+(defun trim-taken (transport record most)
+  "Forget what the run took of entries RECORD has no more, when that is much: a view may name
+new key paths without end."
+  (let ((taken (transport-taken transport)))
+    (when (and most (> (hash-table-count taken) (* 2 most)))
+      (let ((held (make-hash-table :test #'equal)))
+        (loop for (key-path) in record do (setf (gethash key-path held) t))
+        (loop for key-path being the hash-keys of taken
+              unless (gethash key-path held)
+                do (remhash key-path taken))))))
+
 (defun take-entries (connection entries replace &optional others)
-  "Put ENTRIES, which the view said, into its record. OTHERS stay when REPLACE drops the rest."
-  (ui-protocol:ui-report-restoration (connection-run connection) (wire-connection-view connection)
-                                     (if replace (append entries others) entries)
-                                     :replace replace)
-  (loop with taken = (transport-taken (connection-transport connection))
-        with record = (record-of connection)
-        for (key-path . said) in entries
-        do (if said
-               (setf (gethash key-path taken) (cons said (noted-state key-path record)))
-               (remhash key-path taken))))
+  "Put ENTRIES, which the view said, into its record, as far as the limits of the endpoint let
+them. OTHERS stay when REPLACE drops the rest. Returns why something was left out, or NIL."
+  (multiple-value-bind (entries freed why)
+      (within-limits connection entries (if replace others (record-of connection)))
+    (ui-protocol:ui-report-restoration
+     (connection-run connection) (wire-connection-view connection)
+     (if replace
+         (append entries
+                 (remove-if (lambda (entry) (member (first entry) freed :test #'equal)) others))
+         (append (mapcar #'list freed) entries))
+     :replace replace)
+    (let* ((transport (connection-transport connection))
+           (taken (transport-taken transport))
+           (record (record-of connection)))
+      (dolist (key-path freed) (remhash key-path taken))
+      (loop for (key-path . said) in entries
+            do (if said
+                   (setf (gethash key-path taken) (cons said (noted-state key-path record)))
+                   (remhash key-path taken)))
+      (trim-taken transport record (endpoint-max-notes (connection-endpoint connection))))
+    why))
 
 (defun take-on-return (connection entries replace)
-  "TAKE-ENTRIES of what is news. The run's entry stays where another wrote it since the view
-spoke last; a view that says otherwise is sent the record again. What the run took once and
-holds no more stays gone."
+  "TAKE-ENTRIES of what is news, with its value. The run's entry stays where another wrote it
+since the view spoke last; a view that says otherwise is sent the record again. What the run
+took once and holds no more stays gone."
   (let* ((transport (connection-transport connection))
          (record (record-of connection))
          (others (others-entries transport record)))
@@ -1062,24 +1171,25 @@ holds no more stays gone."
                (and said
                     (null (noted-state key-path record))
                     (equal said (car (gethash key-path (transport-taken transport))))))))
-      (take-entries connection
-                    (remove-if (lambda (entry) (or (late-p entry) (gone-p entry))) entries)
-                    replace others)
-      (when (some (lambda (entry)
-                    (and (late-p entry)
-                         (not (equal (rest entry) (noted-state (first entry) record)))))
-                  entries)
-        ;; The first record on a channel may have been written before the view spoke; a view
-        ;; gives its notes up for a later one only.
-        (unless (connection-told connection) (say-restoration connection))
-        (say-restoration connection)))))
+      (prog1 (take-entries connection
+                           (remove-if (lambda (entry) (or (late-p entry) (gone-p entry))) entries)
+                           replace others)
+        (when (some (lambda (entry)
+                      (and (late-p entry)
+                           (not (equal (rest entry) (noted-state (first entry) record)))))
+                    entries)
+          ;; The first record on a channel may have been written before the view spoke; a view
+          ;; gives its notes up for a later one only.
+          (unless (connection-told connection) (say-restoration connection))
+          (say-restoration connection))))))
 
 (defmethod handle-message ((connection wire-connection) (type (eql :restoration)) message)
   (destructuring-bind (&key entries replace &allow-other-keys) message
     (peer-data (connection message)
-      (if (connection-returning connection)
-          (take-on-return connection entries replace)
-          (take-entries connection entries replace)))))
+      (let ((why (if (connection-returning connection)
+                     (take-on-return connection entries replace)
+                     (take-entries connection entries replace))))
+        (when why (refuse-excess connection message why))))))
 
 ;;; ---- Rectangles (wire 1.3) ----
 ;;;
