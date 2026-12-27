@@ -15,7 +15,7 @@
   '("away-outbox" "connecting-drop" "credential-unasked" "end" "fire-ack" "gap-resync"
     "held-set" "hello" "hello-minor" "link-detached" "new-run" "no-echo" "pairing"
     "pairing-no-credential" "pairing-once" "pairing-refused" "refused-version" "reports"
-    "return-expired" "return-replay" "return-revoked" "session-expired" "session-revoked"
+    "return-expired" "return-replay" "return-report" "return-revoked" "session-expired" "session-revoked"
     "tree-then-ops" "unknown-message")
   "The scripts for an implementation of the view end.")
 

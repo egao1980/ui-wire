@@ -121,3 +121,137 @@
         (ok (equal (getf (first (of-type :facts messages)) :facts) '((:width 640))))
         (ok (equal (getf (first (of-type :restoration messages)) :entries)
                    '((("w" "name") :caret 2))))))))
+
+;;; ---- What the view reported before the link broke (#30) ----
+
+(defun fact-of (run view name)
+  "The value of the fact NAME of VIEW in RUN, or NIL."
+  (fourth (find name (ui:ui-view-facts run view) :key #'third)))
+
+(defvar *cut* nil "True while the links of FRAIL channels lose what is on its way.")
+
+(defclass frail (wire:wire-channel)
+  ((end :initarg :end :reader frail-end))
+  (:documentation "A channel END that loses what is on its way while *CUT*."))
+
+(defmethod wire:channel-send ((channel frail) text)
+  (wire:channel-send (frail-end channel) text))
+
+(defmethod wire:channel-receive ((channel frail) &key (timeout 0))
+  (if *cut* :eof (wire:channel-receive (frail-end channel) :timeout timeout)))
+
+(defmethod wire:channel-close ((channel frail))
+  (wire:channel-close (frail-end channel)))
+
+(defmethod wire:channel-open-p ((channel frail))
+  (wire:channel-open-p (frail-end channel)))
+
+(defun dial-frail (endpoint view)
+  "VIEW on a new channel to ENDPOINT, both ends FRAIL. Returns the connection."
+  (multiple-value-bind (run-end view-end) (wire:make-memory-channel-pair)
+    (prog1 (wire:wire-accept endpoint (make-instance 'frail :end run-end))
+      (wire:wire-view-connect view (make-instance 'frail :end view-end)))))
+
+(defun link-up (run endpoint view)
+  "DIAL-FRAIL, settled."
+  (let ((connection (dial-frail endpoint view)))
+    (settle run connection view)
+    connection))
+
+(defun break-unread (run connection view)
+  "The link of LINK-UP breaks before either end reads what the other said last."
+  (let ((*cut* t))
+    (wire:wire-connection-close connection)
+    (settle run connection view)))
+
+(deftest a-fact-the-run-did-not-read-is-said-again
+  (with-run (run endpoint)
+    (let ((ada (wire:make-wire-view :principal "Ada"))
+          (bo (wire:make-wire-view :principal "Bo")))
+      (link-up run endpoint bo)
+      (let* ((connection (link-up run endpoint ada))
+             (id (wire:wire-view-id ada)))
+        (wire:wire-view-set-fact ada :width 800)
+        (settle run connection ada)
+        (ok (eql (fact-of run id :width) 800))
+        (wire:wire-view-set-fact ada :width 640)
+        (break-unread run connection ada)
+        (ok (eq (wire:wire-view-link ada) :away))
+        (ok (eql (fact-of run id :width) 800) "the report was lost")
+        (setf connection (link-up run endpoint ada))
+        (ok (eql (fact-of run id :width) 640))
+        (ok (null (fact-of run (wire:wire-view-id bo) :width)) "a fact is of one view")
+        (testing "a withdrawn fact stays withdrawn"
+          (wire:wire-view-set-fact ada :width nil)
+          (break-unread run connection ada)
+          (ok (eql (fact-of run id :width) 640) "that was lost too")
+          (setf connection (link-up run endpoint ada))
+          (ok (null (fact-of run id :width)))
+          (break-unread run connection ada)
+          (link-up run endpoint ada)
+          (ok (null (fact-of run id :width))))))))
+
+(deftest a-run-that-started-again-is-told-facts-and-notes
+  (let ((view (wire:make-wire-view :principal "Ada")))
+    (with-run (run endpoint :run-id "run-a")
+      (let ((connection (link-up run endpoint view)))
+        (wire:wire-view-set-fact view :width 640)
+        (wire:wire-view-note view '("w" "name") '(:caret 2))
+        (settle run connection view)
+        (break-unread run connection view)))
+    (with-run (run endpoint :run-id "run-b")
+      (link-up run endpoint view)
+      (ok (equal (wire:wire-view-run-id view) "run-b"))
+      (ok (eql (fact-of run (wire:wire-view-id view) :width) 640))
+      (ok (equal (ui:ui-restoration run (wire:wire-view-id view))
+                 '((("w" "name") :caret 2)))))))
+
+(defun said-on-return (view type key &key before-the-welcome before-the-frame)
+  "What KEY holds in each message of TYPE that VIEW sends on a new channel, to a run the test
+plays. The functions are called at these points of the return."
+  (multiple-value-bind (ours theirs) (wire:make-memory-channel-pair)
+    (wire:wire-view-connect view ours)
+    (when before-the-welcome (funcall before-the-welcome))
+    (say theirs '(:type :welcome :version (1 0) :run "run-1" :view 1 :class :full :commit 1))
+    (wire:wire-view-pump view)
+    (when before-the-frame (funcall before-the-frame))
+    (say theirs '(:type :frame :kind :ops :commit 1 :ops () :seen 0 :from 1))
+    (wire:wire-view-pump view)
+    (mapcar (lambda (message) (getf message key)) (of-type type (hear-all theirs)))))
+
+(deftest a-return-says-each-fact-and-note-once
+  (let ((view (connected-view)))
+    (wire:wire-view-set-fact view :width 800)
+    (wire:wire-view-set-fact view :pointer :fine)
+    (let ((facts '(((:width 640) (:pointer :fine) (:height 480)))))
+      (ok (equal (said-on-return
+                  view :facts :facts
+                  :before-the-welcome (lambda () (wire:wire-view-set-fact view :width 640))
+                  :before-the-frame (lambda () (wire:wire-view-set-fact view :height 480)))
+                 facts)
+          "one message, one entry a name, after the frame")
+      (ok (equal (said-on-return view :facts :facts) facts) "and the same on the next return")))
+  (let ((view (connected-view)))
+    (wire:wire-view-note view '("w" "name") '(:caret 1))
+    (wire:wire-view-note view '("w") '(:width 640))
+    (let ((entries '(((("w" "name") :caret 2) (("w") :width 640)))))
+      (ok (equal (said-on-return
+                  view :restoration :entries
+                  :before-the-frame (lambda () (wire:wire-view-note view '("w" "name") '(:caret 2))))
+                 entries))
+      (ok (equal (said-on-return view :restoration :entries) entries)))))
+
+(deftest a-view-keeps-a-bounded-number-of-reports
+  (let ((view (connected-view :max-facts 2 :max-notes 2)))
+    (wire:wire-view-set-fact view "a" 1)
+    (wire:wire-view-set-fact view "b" 1)
+    (wire:wire-view-set-fact view "a" 2)
+    (wire:wire-view-set-fact view "c" 1)
+    (ok (equal (said-on-return view :facts :facts) '((("a" 2) ("c" 1))))
+        "b was reported longest ago, a was seen first")
+    (dolist (name '("a" "b" "a" "c"))
+      (wire:wire-view-note view (list name) '(:caret 1)))
+    (ok (equal (said-on-return view :restoration :entries)
+               '(((("a") :caret 1) (("c") :caret 1))))))
+  (ok (signals (wire:make-wire-view :max-facts 0) 'type-error))
+  (ok (signals (wire:make-wire-view :max-notes 0) 'type-error)))

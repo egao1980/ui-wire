@@ -87,6 +87,11 @@ attach, with no store, and when :AUTHENTICATE accepted the hello."))
    (broken :initform nil :accessor connection-broken :documentation "True once a send failed.")
    (served :initform nil :accessor connection-served
            :documentation "True when a thread serves it: what is said is sent at once.")
+   (returning :initform t :accessor connection-returning
+              :documentation "True until the first ACK: what the view says before it, it may have
+said on an earlier channel, or noted while away.")
+   (told :initform nil :accessor connection-told
+         :documentation "True once a restoration record was sent on it.")
    (handed :initform 0 :accessor connection-handed
            :documentation "The texts in the run's queue. Guarded by LOCK, as is HANDED-SIZE.")
    (handed-size :initform 0 :accessor connection-handed-size
@@ -120,6 +125,12 @@ older one may not have it.")
 the view acknowledges the result.")
    (acked-commit :initform nil :accessor transport-acked-commit)
    (acked-results :initform 0 :accessor transport-acked-results)
+   (taken :initform (make-hash-table :test #'equal) :reader transport-taken
+          :documentation "Key path -> (SAID . KEPT): the restoration state the view said last, and
+what the record had of it then.")
+   (told :initform nil :accessor transport-told
+         :documentation "(COMMIT . RECORD): the record sent to the view last, after the frame of
+COMMIT. NIL once the view is known to have it.")
    (parting :initform nil :accessor transport-parting
             :documentation "True when the view is told no more: it said bye, or the run ended."))
   (:documentation "The ui-protocol transport of one view on the wire. One per view id, kept
@@ -700,13 +711,23 @@ after it. Whatever else happens, the store has no such credential, and it is dea
         (transport-connection transport) nil
         (transport-greeting transport) nil))
 
+(defun record-of (connection)
+  "The whole record the run holds for the view of CONNECTION."
+  (ui-protocol:ui-restoration (connection-run connection) (wire-connection-view connection)
+                              :secrets t))
+
 (defun say-restoration (connection)
   "Send the record the run holds for the view of CONNECTION, when it holds one and the
 session is not over already."
   (when (and (listening-p connection) (not (session-over connection)))
     (let ((entries (ui-protocol:ui-restoration (connection-run connection)
-                                               (wire-connection-view connection))))
-      (when entries (say connection (list :type :restoration :entries entries))))))
+                                               (wire-connection-view connection)))
+          (transport (connection-transport connection)))
+      (when entries
+        (setf (connection-told connection) t
+              (transport-told transport) (cons (or (transport-handed transport) 0)
+                                               (record-of connection)))
+        (say connection (list :type :restoration :entries entries))))))
 
 (defun attach-new (connection hello principal id any-id-p)
   "A new view. ID: the one it asks for, or NIL. ANY-ID-P: another one will do when the run
@@ -758,6 +779,7 @@ handed to it may never have been read."
         (view (transport-view transport))
         (old (transport-connection transport))
         (commit (or (getf hello :commit) (transport-acked-commit transport))))
+    (when (getf hello :commit) (note-told connection transport (getf hello :commit)))
     (when old (shut old))
     (when (eq (ui-protocol:ui-view-link run view) :connected)
       (ui-protocol:ui-view-away run view))
@@ -821,8 +843,10 @@ is left out: NIL would say that the value is NIL."
                                              (refused-as-misplaced event)))
                          when result
                            collect (cons event result))))
-    (let ((results (ui-protocol:ui-deliver
-                    run view (remove-if (lambda (event) (assoc event answered :test #'eq)) events))))
+    (let ((results (let ((before (record-of connection)))
+                     (prog1 (ui-protocol:ui-deliver
+                             run view (remove-if (lambda (event) (assoc event answered :test #'eq)) events))
+                       (note-own-writes connection before)))))
       (setf (transport-seen transport)
             (reduce #'max events :key (lambda (event) (getf event :id))
                                  :initial-value (transport-seen transport)))
@@ -841,6 +865,9 @@ is left out: NIL would say that the value is NIL."
       (setf (transport-acked-commit transport)
             (max (or (transport-acked-commit transport) 0)
                  (min commit (transport-handed transport)))))
+    (setf (connection-returning connection) nil)
+    (when (transport-acked-commit transport)
+      (note-told connection transport (transport-acked-commit transport)))
     (when results
       (setf (transport-acked-results transport)
             (max (transport-acked-results transport) results))
@@ -863,6 +890,12 @@ is left out: NIL would say that the value is NIL."
      ((or ui-protocol:ui-error type-error) ()
        (say ,connection (notice :malformed ,message)))))
 
+;;; ---- Restoration ----
+;;;
+;;; A view says its notes again on each return, so a note may be older than what the run holds:
+;;; a hand-off or the program may have written the entry meanwhile. The run tells by what it
+;;; took from the view last. Where another wrote, the run's entry stays and the view is told.
+
 (defmethod handle-message ((connection wire-connection) (type (eql :facts)) message)
   (loop with run = (connection-run connection)
         with view = (wire-connection-view connection)
@@ -870,12 +903,82 @@ is left out: NIL would say that the value is NIL."
         do (peer-data (connection message)
              (ui-protocol:ui-set-view-fact run view name value))))
 
+(defun noted-state (key-path entries)
+  "The state of KEY-PATH in ENTRIES, or NIL."
+  (cdr (assoc key-path entries :test #'equal)))
+
+(defun others-entries (transport record)
+  "The entries of RECORD that are not as the view of TRANSPORT left them."
+  (remove-if (lambda (entry)
+               (equal (rest entry) (cdr (gethash (first entry) (transport-taken transport)))))
+             record))
+
+(defun note-own-writes (connection before)
+  "The events of the view changed its record, which was BEFORE: the new states are its own,
+except where another had written."
+  (loop with transport = (connection-transport connection)
+        with others = (others-entries transport before)
+        for (key-path . state) in (record-of connection)
+        unless (or (assoc key-path others :test #'equal)
+                   (equal state (noted-state key-path before)))
+          do (setf (gethash key-path (transport-taken transport)) (cons state state))))
+
+(defun note-told (connection transport commit)
+  "The view has COMMIT. When that is of a frame after the record it was told last, it has that
+record too: what it says of an entry nobody wrote since is newer."
+  (destructuring-bind (&optional told-commit . told) (transport-told transport)
+    (when (and told-commit (> commit told-commit))
+      (setf (transport-told transport) nil)
+      (loop with record = (ui-protocol:ui-restoration (connection-run connection)
+                                                      (transport-view transport) :secrets t)
+            for (key-path . state) in told
+            when (equal state (noted-state key-path record))
+              do (setf (gethash key-path (transport-taken transport)) (cons state state))))))
+
+(defun take-entries (connection entries replace &optional others)
+  "Put ENTRIES, which the view said, into its record. OTHERS stay when REPLACE drops the rest."
+  (ui-protocol:ui-report-restoration (connection-run connection) (wire-connection-view connection)
+                                     (if replace (append entries others) entries)
+                                     :replace replace)
+  (loop with taken = (transport-taken (connection-transport connection))
+        with record = (record-of connection)
+        for (key-path . said) in entries
+        do (if said
+               (setf (gethash key-path taken) (cons said (noted-state key-path record)))
+               (remhash key-path taken))))
+
+(defun take-on-return (connection entries replace)
+  "TAKE-ENTRIES of what is news. The run's entry stays where another wrote it since the view
+spoke last; a view that says otherwise is sent the record again. What the run took once and
+holds no more stays gone."
+  (let* ((transport (connection-transport connection))
+         (record (record-of connection))
+         (others (others-entries transport record)))
+    (flet ((late-p (entry)
+             (assoc (first entry) others :test #'equal))
+           (gone-p (entry)
+             (destructuring-bind (key-path . said) entry
+               (and said
+                    (null (noted-state key-path record))
+                    (equal said (car (gethash key-path (transport-taken transport))))))))
+      (take-entries connection
+                    (remove-if (lambda (entry) (or (late-p entry) (gone-p entry))) entries)
+                    replace others)
+      (when (some (lambda (entry)
+                    (and (late-p entry)
+                         (not (equal (rest entry) (noted-state (first entry) record)))))
+                  entries)
+        ;; The first record on a channel may have been written before the view spoke; a view
+        ;; gives its notes up for a later one only.
+        (unless (connection-told connection) (say-restoration connection))
+        (say-restoration connection)))))
+
 (defmethod handle-message ((connection wire-connection) (type (eql :restoration)) message)
-  (peer-data (connection message)
-    (ui-protocol:ui-report-restoration (connection-run connection)
-                                       (wire-connection-view connection)
-                                       (getf message :entries)
-                                       :replace (getf message :replace))))
+  (destructuring-bind (&key entries replace &allow-other-keys) message
+    (peer-data (connection message)
+      (if (connection-returning connection)
+          (take-on-return connection entries replace)
+          (take-entries connection entries replace)))))
 
 (defmethod handle-message ((connection wire-connection) (type (eql :bye)) message)
   (declare (ignore message))

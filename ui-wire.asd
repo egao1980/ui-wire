@@ -1,5 +1,5 @@
 (defsystem "ui-wire"
-  :version "0.11.0"
+  :version "0.12.0"
   :description "The versioned wire between a ui-protocol run and a view that is not Lisp or not in the same image: messages, their JSON encoding, at-most-once events with acknowledgements, resync, credentials and pairing, and a conformance suite for both ends (slice UW)"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -102,7 +102,7 @@
                                    (:static-file "hello.json") (:static-file "link-detached.json")
                                    (:static-file "new-run.json") (:static-file "no-echo.json")
                                    (:static-file "refused-version.json") (:static-file "reports.json")
-                                   (:static-file "return-replay.json") (:static-file "tree-then-ops.json")
+                                   (:static-file "return-replay.json") (:static-file "return-report.json") (:static-file "tree-then-ops.json")
                                    (:static-file "unknown-message.json")
                                    ;; wire 1.1
                                    (:static-file "credential-unasked.json")
@@ -171,6 +171,7 @@
                (:file "wire-1-2-test")
                (:file "limits-test")
                (:file "return-test")
+               (:file "notes-test")
                (:static-file "older-ends.txt"))
   :perform (test-op (o c)
                     ;; RUN-SUITE, not RUN: ROVE:RUN calls LOAD-SYSTEM, a recursive OPERATE
@@ -218,7 +219,8 @@
                (:file "ws-cleartext-test")
                (:file "ws-review-test")
                (:file "ws-session-test")
-               (:file "ws-limits-test"))
+               (:file "ws-limits-test")
+               (:file "ws-return-test"))
   :perform (test-op (o c)
                     (unless (symbol-call :rove :run-suite :ui-wire/ws/tests)
                       (error "tests failed for ~A" (component-name c)))))
