@@ -1,6 +1,6 @@
 (defpackage #:ui-wire.sessions
   (:use #:cl)
-  (:documentation "Sessions of ui-protocol's gallery as scripts of the conformance suite.")
+  (:documentation "Sessions of the galleries of ui-protocol and ui-layout as scripts of the conformance suite.")
   (:export #:gallery-session-names #:record-gallery-session #:gallery-session-text
            #:gallery-sessions-directory #:gallery-session-pathname #:write-gallery-sessions
            #:gallery-session-unknown #:gallery-session-unknown-name))

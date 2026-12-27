@@ -73,6 +73,20 @@
           (format nil "~A~@[: ~S~]" (pathname-name pathname)
                   (conf:conformance-report-failures report))))))
 
+(deftest-parametrize a-session-of-ui-layout
+    ((name) :ids ("workbench" "dialog")
+     (:workbench)
+     (:dialog))
+  (let* ((session (sessions:record-gallery-session name))
+         (steps (cdr (assoc "steps" session :test #'equal))))
+    (ok (= (count "fact" steps :test #'equal
+                               :key (lambda (step) (cdr (assoc "do" step :test #'equal))))
+           (count :view-fact (layout-gallery:gallery-script name) :key #'first))
+        "each size the view reports is a step")
+    (ok (search "\"ui-layout:constrained\"" (sessions:gallery-session-text session))
+        "it has a class no view end knows")
+    (ok (search "ui-layout" (cdr (assoc "about" session :test #'equal))))))
+
 (deftest a-session-of-another-name
   (handler-case (progn (sessions:record-gallery-session :no-such-session) (fail "no error"))
     (sessions:gallery-session-unknown (e)

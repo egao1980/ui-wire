@@ -27,6 +27,12 @@ no secret."))
 (defgeneric wire-endpoint-max-message-size (endpoint)
   (:documentation "The characters a message to ENDPOINT may have, or NIL for any number."))
 
+(defgeneric wire-endpoint-assets (endpoint)
+  (:documentation "The assets ENDPOINT declares, (name . url) each, in the order of :ASSETS: what the
+restarts of WIRE-ASSET-ERROR made of them, and what a view of wire 1.2 is told. A server that
+puts a page beside the wire reads there which origins the page has to fetch from. Not to be
+modified."))
+
 (defgeneric wire-connection-state (connection)
   (:documentation "The state of CONNECTION: :HANDSHAKE, :ATTACHED or :CLOSED."))
 
@@ -46,7 +52,7 @@ attach, with no store, and when :AUTHENTICATE accepted the hello."))
    (credentials :initarg :credentials :reader wire-endpoint-credentials)
    (attach-policy :initarg :attach-policy :reader endpoint-attach-policy
                   :documentation "The rules that admit a hello, the program's among them.")
-   (assets :initarg :assets :reader endpoint-assets
+   (assets :initarg :assets :reader wire-endpoint-assets
            :documentation "What a view of 1.2 is told of assets, (name . url) each.")
    (versions :initarg :versions :reader endpoint-versions :documentation "The majors it speaks.")
    (program :initarg :program :reader endpoint-program)
@@ -99,10 +105,14 @@ attach, with no store, and when :AUTHENTICATE accepted the hello."))
    (greeting :initform nil :accessor transport-greeting
              :documentation "True until WELCOME is said on the connection.")
    (handed :initform nil :accessor transport-handed
-           :documentation "The commit of the last frame handed to the view: the next FROM.")
+           :documentation "The commit of the last frame handed to the view: the next FROM. The
+view may never have read that frame, so a return does not count from it.")
    (seen :initform 0 :accessor transport-seen :documentation "The highest event id judged.")
    (rules :initform :none :accessor transport-rules
           :documentation "The offline table the view was sent last.")
+   (rules-commit :initform 0 :accessor transport-rules-commit
+                 :documentation "The commit of the frame that brought that table: a view with an
+older one may not have it.")
    (nodes :initform (make-hash-table) :reader transport-nodes
           :documentation "The handles of the nodes the view was sent and still has.")
    (misplaced :initform (make-hash-table) :reader transport-misplaced
@@ -379,7 +389,7 @@ the stack, and is asked for from there."
                  :credential token
                  :expires (and token (credential-life (connection-credential connection)))
                  :assets (and (speaks-minor-p connection 2)
-                              (loop for (name . url) in (endpoint-assets endpoint)
+                              (loop for (name . url) in (wire-endpoint-assets endpoint)
                                     collect (list name url))))))))
 
 (defun frame-keys (run ops)
@@ -430,8 +440,9 @@ when it says nothing the run can read, or is no view of 1.2."
   "Put the frame (KIND OPS COMMIT) of VIEW, whose ops start after the commit FROM, on its
 channel. HANDED, RULES and NODES change only when the frame is really on its way, so a frame
 that has no wire form leaves a gap the view sees."
-  (let ((connection (transport-connection transport))
-        (table (if (eq kind :end) nil (ui-protocol:ui-view-offline-rules run view))))
+  (let* ((connection (transport-connection transport))
+         (table (if (eq kind :end) nil (ui-protocol:ui-view-offline-rules run view)))
+         (new-table-p (not (equal table (transport-rules transport)))))
     (when (and connection (not (connection-broken connection)))
       (say connection
            (append (list :type :frame :kind kind :commit commit :ops ops
@@ -440,11 +451,15 @@ that has no wire form leaves a gap the view sees."
                          :keys (frame-keys run ops)
                          :classes (frame-classes connection ops))
                    (when (or (eq kind :tree)
-                             (and (eq kind :ops) (not (equal table (transport-rules transport)))))
+                             (and (eq kind :ops)
+                                  (or new-table-p (< (or from 0) (transport-rules-commit transport)))))
                      (list :rules table))))
       (setf (transport-handed transport) commit)
       (note-nodes transport kind ops)
-      (unless (eq kind :end) (setf (transport-rules transport) table)))))
+      (unless (eq kind :end)
+        (when new-table-p
+          (setf (transport-rules transport) table
+                (transport-rules-commit transport) commit))))))
 
 (defun part (transport reason)
   "Tell the view it is given up on, unless it knows, close its channel and forget it."
@@ -731,20 +746,24 @@ gave ID up."
       (equal principal (ui-protocol:ui-view-principal run (transport-view transport)))
       (and (null principal) (not (transport-claimed transport)))))
 
+(defconstant +no-commit+ -1
+  "What UI-VIEW-BACK is told of a view that has no commit: no run made this one, so the answer is
+the tree. Without a commit it would count from the last frame it handed over.")
+
 (defun bring-back (connection transport hello)
-  "The view of TRANSPORT returns on CONNECTION; a channel it still has is closed."
+  "The view of TRANSPORT returns on CONNECTION; a channel it still has is closed. It has the
+commit it says, or else the one it acknowledged last. With neither it has nothing: what was
+handed to it may never have been read."
   (let ((run (connection-run connection))
         (view (transport-view transport))
         (old (transport-connection transport))
-        (commit (or (getf hello :commit)
-                    (transport-acked-commit transport)
-                    (transport-handed transport))))
+        (commit (or (getf hello :commit) (transport-acked-commit transport))))
     (when old (shut old))
     (when (eq (ui-protocol:ui-view-link run view) :connected)
       (ui-protocol:ui-view-away run view))
     (take-channel connection transport hello)
     (setf (transport-handed transport) commit)
-    (handler-case (progn (ui-protocol:ui-view-back run view :commit commit)
+    (handler-case (progn (ui-protocol:ui-view-back run view :commit (or commit +no-commit+))
                     (say-restoration connection))
       (ui-protocol:ui-view-denied ()
         (leave-channel connection transport)

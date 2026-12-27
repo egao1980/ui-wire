@@ -4,7 +4,7 @@ The versioned wire between a [ui-protocol](https://github.com/egao1980/ui-protoc
 
 Contract: [ui.md, UW contract](https://github.com/egao1980/cl-stack/blob/main/docs/capabilities/ui.md#uw-contract).
 
-**Status:** 0.10.0. Both ends speak wire version 1.2: 1.1 is credentials and pairing, 1.2 the classes a view does not know, assets and the source of a drop. The run end serves ends of 1.0 and 1.1; the view end is one of 1.0 unless it is given a pairing code or a `:minor`. The channels (memory, streams, WebSocket) and the conformance suite, with scripts of 1.0 and 1.2 for both ends and of 1.1 for the view end, are built and pass their tests.
+**Status:** 0.11.0. Both ends speak wire version 1.2: 1.1 is credentials and pairing, 1.2 the classes a view does not know, assets and the source of a drop. The run end serves ends of 1.0 and 1.1; the view end is one of 1.0 unless it is given a pairing code or a `:minor`. The channels (memory, streams, WebSocket) and the conformance suite, with scripts of 1.0 and 1.2 for both ends and of 1.1 for the view end, are built and pass their tests.
 
 ## What the wire is
 
@@ -34,7 +34,7 @@ Lisp data travels as JSON by one table (a keyword is `{"$kw":"name"}`, a symbol 
 |--------|---------|-------|
 | `ui-wire` | `ui-wire` (nickname `stack-ui-wire`) | values and messages, the version rule, the admission rules, channels, the run end (`wire-endpoint`), the view end (`wire-view`), conditions |
 | `ui-wire/conformance` | `ui-wire.conformance` | the conformance program, the script runner, the data files |
-| `ui-wire/sessions` | `ui-wire.sessions` | records ui-protocol's gallery as scripts for a view end |
+| `ui-wire/sessions` | `ui-wire.sessions` | records the galleries of ui-protocol and ui-layout as scripts for a view end |
 | `ui-wire/ws` | `ui-wire.ws` (nickname `stack-ui-wire-ws`) | the wire over a WebSocket: the channel, the dial, the listener |
 | `ui-wire/tests`, `ui-wire/ws/tests` | the same names | the Rove tests |
 
@@ -74,6 +74,7 @@ A run behind an endpoint, and a view that knows it only through a channel:
 - **Channels.** `make-memory-channel-pair` (one image) and `make-stream-channel` (JSON Lines over two character streams, which it closes). Another transport is a subclass of `wire-channel` with methods on `channel-send`, `channel-receive`, `channel-close` and `channel-open-p`. `channel-send` runs on the UI thread: a channel that can block has to buffer, as the WebSocket one does. `channel-close` of a memory channel wakes every thread that waits in `channel-receive`, at both ends. A dropped link is a `wire-channel-closed` or a `stream-error`; any other error of a method ends the channel too, and is told as a warning with the operation, the class and the type of the error (0.4.1). The text of the error is not in it: it may quote a message.
 - **Bounds.** `make-wire-endpoint` and `make-wire-view` take `:max-message-size`, the characters of one inbound message, and `make-stream-channel` takes `:max-line-length`. Both default to 1048576; `NIL` is no bound. A longer message or line is malformed: refused in the handshake, answered with `error malformed` afterwards. It is not decoded, and the rest of a long line is not kept. A `$int` of more than 4300 characters is malformed too (`json-protocol:*json-max-number-length*` when that is set).
 - **Closing a connection.** `wire-connection-close` closes one connection of the run end from any thread. Its view is away and may come back, as after a dropped link.
+- **A view that comes back** says the commit it has and gets the ops since then. Without one the run counts from the commit it acknowledged last; a view that acknowledged none has nothing and gets the tree (0.11.0). What was sent on a channel that broke may never have been read, so the run does not count from that. For the same reason a frame has the offline table again when the view's commit is older than the table.
 - **A busy run.** `wire-serve` puts at most 64 messages or 1048576 characters of a connection into the run's queue. Until the run has caught up it reads no more from the channel.
 - **Reported props.** An event such as `change` reports the new value of a prop, and a view shows it at once. `make-wire-view` takes in `:reports` which ones: `t` for what ui-protocol says of each class (`ui-reported-props`), or rows, `(class event prop)` for the nodes of one class and `(event . prop)` for those of any; the first that fits counts. The default is none. The view's own tree then holds what the user typed, in a secret field too.
 - **Secrets** (0.6.0, with ui-protocol 0.14.0). `:a11y (:secret t)` marks a node and everything below it.
@@ -256,6 +257,7 @@ Three optional keys, and no new message. Each is said only on a channel whose `h
 {"type":"welcome","version":[1,2], …, "assets":[["logo","https://assets.example/logo.png"]]}
 ```
 
+- `(wire-endpoint-assets *endpoint*)` returns the table, `(name . url)` each, as it is after the restarts below (0.11.0). A server that puts a page beside the wire reads there which origins the page's `Content-Security-Policy` has to name.
 - No message asks for an asset, and the wire serves none. A name that is not in the table has no URL: a view does not make one from the name.
 - A URL is `http` or `https` with a host. One with a user, a query, a fragment, a step up its path (`..`, also as `%2e`) or a backslash signals `wire-asset-error` in `make-wire-endpoint` (restarts `use-value`, another URL, and `continue`, leave the asset out), and so does a server path or a `data:` URL. The report names the asset and not the URL. A view leaves such an entry out of what it was told.
 - Every attached view of 1.2 is told the whole table, also one that may only read or shows only a part. The wire cannot see a secret in the path of a URL: declare only what every view may load.
@@ -274,10 +276,10 @@ Three optional keys, and no new message. Each is said only on a channel whose `h
 `tests/conformance/` is data. It is the same for every implementation of an end, in any language.
 
 - `protocol.json`: the version, the message table (each key in the order it is written), the reserved types, the reasons, and the admission table: what an end does with a message of a type in a state.
-- `run/*.json`: 25 scripts for an implementation of the **run end**. The suite plays the view.
+- `run/*.json`: 26 scripts for an implementation of the **run end**. The suite plays the view. New in 0.11.0 is `return-unread`; a run end that answers a view with no commit and no `ack` with the ops since the last frame it sent, as ui-wire did before, fails it.
 - `view/*.json`: 25 scripts for an implementation of the **view end**. The suite plays the run. The ten whose `setup` has a `minor` are of wire 1.1; an end of 1.0 leaves them out.
 - `1.2/run/*.json` and `1.2/view/*.json`: 6 and 6 scripts of wire 1.2, for an end that speaks it. They are in their own directory, so an earlier end plays the same files as before.
-- `gallery/*.json`: 10 more scripts for a view end, the programs of ui-protocol's gallery run with their scripts. They have the frames of the whole vocabulary; the scripts of `view/` use four classes.
+- `gallery/*.json`: 12 more scripts for a view end, programs of a gallery run with their scripts: ten of ui-protocol's, and `workbench` and `dialog` of ui-layout's (0.11.0). They have the frames of the whole vocabulary; the scripts of `view/` use four classes.
 - `values.json`: the value table as vectors, for the codec of an end.
 
 `(conformance-scripts)`, `(conformance-scripts :minor 2)`, `(conformance-gallery-sessions)` and `(conformance-value-vectors)` give their pathnames.
@@ -318,6 +320,8 @@ In a pattern `{"$any": true}` matches anything, `{"$bind": "x"}` matches and rem
 ### The gallery sessions
 
 A session is a script as any other, and one player plays them all. It needs two things more of a view's harness: the `setup` key `reported`, and `tree` in a `state` step, which the last step names. They were recorded by `ui-wire/sessions`: `(ui-wire.sessions:write-gallery-sessions)` writes them again, `(record-gallery-session :form)` returns one as data, and a name that is no session signals `gallery-session-unknown` (`use-value`: another name). Their views are of wire 1.0.
+
+`workbench` and `dialog` have a class of another library, `ui-layout:constrained`, with constraints among its props, and the sizes a view reports as facts (`do` `fact`). An end takes `ui-layout` into its list of packages (below) and shows the node's children as best it can. In Lisp, load `ui-layout` first, or the class is an unknown symbol. The rectangles that the constraints give are in neither session: they do not reach a view yet ([ui-layout#4](https://github.com/egao1980/ui-layout/issues/4)).
 
 ### What an end that is not Lisp does
 

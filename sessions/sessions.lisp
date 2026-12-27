@@ -6,9 +6,9 @@
 ;;; order of the steps is the order in which the messages were delivered.
 
 (defun gallery-session-names ()
-  "The names of the sessions, programs of ui-protocol's gallery, in order."
+  "The names of the sessions, in order: programs of ui-protocol's gallery, then of ui-layout's."
   (list :counter :form :todo :browser :windows :clock :unlabelled :catalog :vocabulary
-        :selection))
+        :selection :workbench :dialog))
 
 (defun known-session-name (name)
   "NAME, or the one a USE-VALUE gives when it is no session."
@@ -21,8 +21,17 @@
                           other))))
   name)
 
-(defparameter *about*
-  "A program of ui-protocol's gallery run with its script, recorded by ui-wire/sessions. Do not edit.")
+(defun gallery-program-of (name)
+  "The system whose gallery has the program NAME, then the program, its script and its checks."
+  (if (member name (ui-layout/gallery:gallery-names))
+      (values "ui-layout"
+              (ui-layout/gallery:gallery-program name)
+              (ui-layout/gallery:gallery-script name)
+              (ui-layout/gallery:gallery-checks name))
+      (values "ui-protocol"
+              (stack-ui-gallery:gallery-program name)
+              (stack-ui-gallery:gallery-script name)
+              (stack-ui-gallery:gallery-checks name))))
 
 ;;; ---- JSON ----
 
@@ -176,11 +185,22 @@ text of a text field."
                             (json-object "payload" (map 'vector #'ui-wire:wire-value payload)))))
     (apply #'ui-wire:wire-view-fire (recorder-view recorder) path event payload)))
 
+(defun report-fact (recorder observer name value)
+  "The view reports the fact NAME, a size for one: a do step, and the same on the observer."
+  (note-step recorder (json-object "do" "fact"
+                                   "name" (ui-wire:wire-value name)
+                                   "value" (ui-wire:wire-value value)))
+  (ui-wire:wire-view-set-fact (recorder-view recorder) name value)
+  (ui-protocol:ui-set-view-fact (recorder-run recorder)
+                                (stack-ui-headless:headless-view-id observer) name value))
+
 (defun play-gallery-step (recorder observer step)
   "One step of a gallery script. What happens on the run is no step of the session."
   (let ((run (recorder-run recorder)))
     (ecase (first step)
       (:advance (stack-ui-headless:ui-advance run (second step)))
+      (:view-fact (destructuring-bind (name value) (rest step)
+                    (report-fact recorder observer name value)))
       (:fire (destructuring-bind (path event &rest payload) (rest step)
                (if path
                    (play-gesture recorder observer path event payload)
@@ -260,28 +280,29 @@ node it created, where the node has a handler for the event. By class, then by e
 
 (defun record-steps (name)
   "The steps of the session NAME, in order."
-  (let ((run (stack-ui-headless:make-headless-ui
-              (stack-ui-gallery:gallery-program name)
-              :audience-rules (ui-protocol:ui-audience-rules :echo :per-view))))
-    (unwind-protect
-         (let* ((recorder (open-recorder run))
-                ;; what a view that shows what it reports ends with
-                (observer (stack-ui-headless:make-headless-view run)))
-           (settle recorder)
-           (dolist (step (stack-ui-gallery:gallery-script name))
-             (play-gallery-step recorder observer step))
-           (note-step recorder
-                      (json-object "state" (checks-state
-                                            (stack-ui-gallery:gallery-checks name)
-                                            (ui-wire:wire-view-commit (recorder-view recorder)))))
-           (note-step recorder
-                      (json-object "state"
-                                   (json-object "tree"
-                                                (snapshot-json
-                                                 (stack-ui-headless:headless-view-snapshot
-                                                  observer)))))
-           (reverse (recorder-steps recorder)))
-      (ui-protocol:ui-stop run))))
+  (multiple-value-bind (owner program script checks) (gallery-program-of name)
+    (declare (ignore owner))
+    (let ((run (stack-ui-headless:make-headless-ui
+                program :audience-rules (ui-protocol:ui-audience-rules :echo :per-view))))
+      (unwind-protect
+           (let* ((recorder (open-recorder run))
+                  ;; what a view that shows what it reports ends with
+                  (observer (stack-ui-headless:make-headless-view run)))
+             (settle recorder)
+             (dolist (step script)
+               (play-gallery-step recorder observer step))
+             (note-step recorder
+                        (json-object "state" (checks-state
+                                              checks
+                                              (ui-wire:wire-view-commit (recorder-view recorder)))))
+             (note-step recorder
+                        (json-object "state"
+                                     (json-object "tree"
+                                                  (snapshot-json
+                                                   (stack-ui-headless:headless-view-snapshot
+                                                    observer)))))
+             (reverse (recorder-steps recorder)))
+        (ui-protocol:ui-stop run)))))
 
 (defun record-gallery-session (name)
   "The session of the gallery program NAME as a JSON tree: objects are alists in the order of
@@ -291,7 +312,8 @@ session: GALLERY-SESSION-UNKNOWN, restart USE-VALUE."
          (steps (record-steps name)))
     (json-object "name" (string-downcase name)
                  "end" "view"
-                 "about" *about*
+                 "about" (format nil "A program of ~A's gallery run with its script, recorded by ui-wire/sessions. Do not edit."
+                                 (gallery-program-of name))
                  "setup" (json-object "reported" (reported-rows steps))
                  "steps" (coerce steps 'vector))))
 

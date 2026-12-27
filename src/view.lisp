@@ -513,13 +513,16 @@ one that waits goes to the node of the same class at its key path, and so does i
           (view-link view) :detached)))
 
 (defun replay (view)
-  "The first frame on this channel is applied: send what waited (rule 6)."
+  "The first frame on this channel is applied: send what waited (rule 6). What the channel does
+not take waits for the next."
   (setf (view-synced view) t)
-  (let ((facts (shiftf (view-facts view) '()))
-        (notes (shiftf (view-notes view) '()))
-        (events (events-of-status view :sent)))
-    (when facts (say view (list :type :facts :facts facts)))
-    (when notes (say view (list :type :restoration :entries notes)))
+  (when (and (view-facts view)
+             (say view (list :type :facts :facts (view-facts view))))
+    (setf (view-facts view) '()))
+  (when (and (view-notes view)
+             (say view (list :type :restoration :entries (view-notes view))))
+    (setf (view-notes view) '()))
+  (let ((events (events-of-status view :sent)))
     (dolist (event (events-of-status view :waiting))
       (setf (event-status event) :sent
             (event-queued event) t

@@ -1,5 +1,5 @@
 (defsystem "ui-wire"
-  :version "0.10.0"
+  :version "0.11.0"
   :description "The versioned wire between a ui-protocol run and a view that is not Lisp or not in the same image: messages, their JSON encoding, at-most-once events with acknowledgements, resync, credentials and pairing, and a conformance suite for both ends (slice UW)"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -64,7 +64,9 @@
                                        (:static-file "todo.json") (:static-file "browser.json")
                                        (:static-file "windows.json") (:static-file "clock.json")
                                        (:static-file "unlabelled.json") (:static-file "catalog.json")
-                                       (:static-file "vocabulary.json") (:static-file "selection.json")))
+                                       (:static-file "vocabulary.json") (:static-file "selection.json")
+                                       ;; of ui-layout's gallery
+                                       (:static-file "workbench.json") (:static-file "dialog.json")))
                          (:module "1.2"
                           :components
                                   ((:module "run"
@@ -88,6 +90,7 @@
                                    (:static-file "ops-frames.json") (:static-file "other-run.json")
                                    (:static-file "queued-stale.json") (:static-file "restoration.json")
                                    (:static-file "resync.json") (:static-file "return-principal.json")
+                                   (:static-file "return-unread.json")
                                    (:static-file "second-hello.json") (:static-file "take-over.json")
                                    (:static-file "token.json") (:static-file "unknown-message.json")
                                    (:static-file "version-refused.json")))
@@ -114,10 +117,12 @@
                                    (:static-file "session-revoked.json")))))))
 
 (defsystem "ui-wire/sessions"
-  :description "Records the gallery of ui-protocol as scripts of ui-wire's conformance suite for a view end"
+  :description "Records the galleries of ui-protocol and ui-layout as scripts of ui-wire's conformance suite for a view end"
   :author "Nikolai Matiushev"
   :license "MIT"
   :depends-on ("ui-wire" (:version "ui-protocol" "0.14.0") "ui-protocol/headless" "ui-protocol/gallery"
+               ;; 0.5.0: its two programs, :workbench and :dialog
+               (:version "ui-layout" "0.5.0") "ui-layout/gallery"
                (:version "json-protocol" "0.17.0"))
   :pathname "sessions"
   :serial t
@@ -127,7 +132,8 @@
 (defsystem "ui-wire/tests"
   :depends-on ("ui-wire" "ui-wire/conformance"
                "ui-wire/sessions"
-               (:version "ui-protocol" "0.14.0") "ui-protocol/headless" "ui-protocol/gallery"
+               (:version "ui-protocol" "0.26.0") "ui-protocol/headless" "ui-protocol/gallery"
+               (:version "ui-layout" "0.5.0") "ui-layout/gallery"
                (:version "json-protocol" "0.17.0")
                (:version "logic-protocol" "0.8.1")
                (:version "policy-protocol" "0.8.1")
@@ -164,6 +170,7 @@
                (:file "older-ends-test")
                (:file "wire-1-2-test")
                (:file "limits-test")
+               (:file "return-test")
                (:static-file "older-ends.txt"))
   :perform (test-op (o c)
                     ;; RUN-SUITE, not RUN: ROVE:RUN calls LOAD-SYSTEM, a recursive OPERATE
