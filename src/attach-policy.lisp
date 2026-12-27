@@ -39,7 +39,8 @@ action: POLICY-TO-LISP compiles no rule on one, and \"attach\" is the only one a
 action is \"attach\"; the facts are in the context:
 
   (:version V)     :common or :none
-  (:minor N)       0 or 1, the minor of the channel
+  (:minor N)       0, or a fact for each minor of the channel from 1 on: (:minor 1) and
+                   (:minor 2) on one of 1.2
   (:credential C)  :open, :accepted, :refused, :expired, :revoked or :bad-code
   (:run R)         :live or :ended
   (:view W)        :display, :own, :anothers, :foreign or :new

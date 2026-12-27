@@ -1,0 +1,12 @@
+{
+  "name": "assets",
+  "end": "run",
+  "about": "A view of 1.2 is told the assets the program declared, names and URLs, in the welcome.",
+  "setup": {"assets": [["logo", "https://assets.example/logo.png"], ["save", "https://assets.example/save.svg"]]},
+  "steps": [
+    {"send": {"type": "hello", "versions": [1], "minor": 2}},
+    {"expect": {"type": "welcome", "version": [1, 2], "view": 1, "commit": 1, "assets": [["logo", "https://assets.example/logo.png"], ["save", "https://assets.example/save.svg"]]}},
+    {"expect": {"type": "frame", "kind": "tree", "commit": 1}},
+    {"expect-none": true}
+  ]
+}

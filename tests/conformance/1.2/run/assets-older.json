@@ -1,0 +1,12 @@
+{
+  "name": "assets-older",
+  "end": "run",
+  "about": "A view of 1.1 is told no assets, and its version is 1.1.",
+  "setup": {"assets": [["logo", "https://assets.example/logo.png"]]},
+  "steps": [
+    {"send": {"type": "hello", "versions": [1], "minor": 1}},
+    {"expect": {"type": "welcome", "version": [1, 1], "view": 1, "commit": 1, "assets": null}},
+    {"expect": {"type": "frame", "kind": "tree", "commit": 1, "classes": null}},
+    {"expect-none": true}
+  ]
+}

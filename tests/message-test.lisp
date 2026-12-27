@@ -80,6 +80,8 @@
 (deftest the-message-table-is-data
   ;; Wire 1.1 (ui-wire 0.3.0): HELLO has MINOR and PAIRING, WELCOME has CREDENTIAL and
   ;; EXPIRES, each at the end of its optional keys; the version is 1.1.
+  ;; Wire 1.2 (ui-wire 0.9.0): WELCOME has ASSETS and FRAME has CLASSES, in the same way; the
+  ;; version is 1.2.
   (ok (equal (wire:wire-message-types)
              '((:hello :direction :to-run :required (:versions)
                 :optional (:view :class :root :principal :commit :run :token :capabilities
@@ -90,10 +92,10 @@
                (:facts :direction :to-run :required (:facts) :optional ())
                (:bye :direction :to-run :required () :optional ())
                (:welcome :direction :to-view :required (:version :run :view :class :commit)
-                :optional (:root :credential :expires))
+                :optional (:root :credential :expires :assets))
                (:refused :direction :to-view :required (:reason) :optional (:versions :text))
                (:frame :direction :to-view :required (:kind :commit :ops :seen)
-                :optional (:from :keys :rules))
+                :optional (:from :keys :rules :classes))
                (:results :direction :to-view :required (:results) :optional ())
                (:link :direction :to-view :required (:link) :optional (:reason))
                (:restoration :direction :both :required (:entries) :optional (:replace))
@@ -101,7 +103,7 @@
                (:pong :direction :both :required () :optional (:n))
                (:error :direction :both :required (:reason) :optional (:of :text)))))
   (ok (equal (wire:wire-reserved-types) '(:call :reply :cancel :module :bulk)))
-  (ok (equal (wire:wire-versions) '((1 1))))
+  (ok (equal (wire:wire-versions) '((1 2))))
   (testing "each call returns a fresh list"
     (ok (not (eq (wire:wire-message-types) (wire:wire-message-types))))))
 

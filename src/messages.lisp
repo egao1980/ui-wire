@@ -6,12 +6,13 @@
 
 (defun wire-versions ()
   "The versions this wire speaks, (major minor) each."
-  (list (list 1 1)))
+  (list (list 1 2)))
 
 (defparameter *event-field*
   '(:record ((:id :count))
     ((:commit :count) (:handle :count) (:event :name) (:payload (:list :value)) (:queued :flag)
-     (:saw :value :kept)))
+     (:saw :value :kept)
+     (:source :count)))
   "An event of an EVENTS message. HANDLE and EVENT are required too; see :EVENT.")
 
 ;; An event writes its optional commit between two required keys, so it is a record
@@ -44,12 +45,13 @@
                (:commit :count))
               ((:root :path)
                ;; 1.1
-               (:credential :text) (:expires :count)))
+               (:credential :text) (:expires :count) (:assets (:list (:tuple :text :text)))))
     (:refused :to-view ((:reason :name)) ((:versions (:list :count)) (:text :text)))
     (:frame :to-view
             ((:kind (:one-of :tree :ops :end)) (:commit :count) (:ops (:list :op)) (:seen :count))
             ((:from :count) (:keys (:list (:tuple :count :value)))
-             (:rules (:list (:positional ((:handle :count) (:event :name) (:offline :name)))) :kept)))
+             (:rules (:list (:positional ((:handle :count) (:event :name) (:offline :name)))) :kept)
+             (:classes (:list (:tuple :text (:list :text))))))
     (:results :to-view
               ((:results (:list (:record ((:id :count) (:status :name))
                                          ((:reason :name) (:text :text) (:current :value :kept))))))

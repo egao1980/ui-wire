@@ -43,6 +43,8 @@ attach, with no store, and when :AUTHENTICATE accepted the hello."))
    (credentials :initarg :credentials :reader wire-endpoint-credentials)
    (attach-policy :initarg :attach-policy :reader endpoint-attach-policy
                   :documentation "The rules that admit a hello, the program's among them.")
+   (assets :initarg :assets :reader endpoint-assets
+           :documentation "What a view of 1.2 is told of assets, (name . url) each.")
    (versions :initarg :versions :reader endpoint-versions :documentation "The majors it speaks.")
    (program :initarg :program :reader endpoint-program)
    (max-message-size :initarg :max-message-size :reader endpoint-max-message-size
@@ -94,6 +96,11 @@ attach, with no store, and when :AUTHENTICATE accepted the hello."))
    (seen :initform 0 :accessor transport-seen :documentation "The highest event id judged.")
    (rules :initform :none :accessor transport-rules
           :documentation "The offline table the view was sent last.")
+   (nodes :initform (make-hash-table) :reader transport-nodes
+          :documentation "The handles of the nodes the view was sent and still has.")
+   (misplaced :initform (make-hash-table) :reader transport-misplaced
+              :documentation "Whether each event with a source was refused for it, by its id, until
+the view acknowledges the result.")
    (acked-commit :initform nil :accessor transport-acked-commit)
    (acked-results :initform 0 :accessor transport-acked-results)
    (parting :initform nil :accessor transport-parting
@@ -107,7 +114,7 @@ across channels."))
   "A run id no other run has, in this process or in another."
   (format nil "run-~(~36R~)" (random (expt 2 96) (make-random-state t))))
 
-(defun make-wire-endpoint (run &key run-id authenticate credentials attach-rules
+(defun make-wire-endpoint (run &key run-id authenticate credentials attach-rules assets
                                  (versions '(1))
                                  (admission-rules (wire-admission-rules))
                                  (max-message-size *max-message-size*))
@@ -122,7 +129,12 @@ With neither the hello's own claim is taken: right in one process or on loopback
 a network. ATTACH-RULES: a policy-protocol POLICY that forbids more than WIRE-ATTACH-POLICY.
 VERSIONS: the majors it speaks. ADMISSION-RULES: see WIRE-ADMISSION-RULES.
 MAX-MESSAGE-SIZE: the characters an inbound message may have, NIL for any number; a longer
-one is malformed and is not decoded."
+one is malformed and is not decoded.
+
+ASSETS: an alist of asset names, as an IMAGE or an ICON has them, and URLs. Every view of
+wire 1.2 is told the whole table in its welcome, whatever part of the program it shows. An
+URL is http or https with a host, and has no user, query, fragment or step up its path:
+another signals WIRE-ASSET-ERROR. The wire serves no asset, and a view cannot ask for one."
   (check-type run-id (or null string))
   (check-type credentials (or null credential-store))
   (check-type attach-rules (or null policy-protocol:policy))
@@ -132,6 +144,7 @@ one is malformed and is not decoded."
                                 :authenticate authenticate
                                 :credentials credentials
                                 :attach-policy (attach-policy-with attach-rules)
+                                :assets (declared-assets assets)
                                 :versions versions
                                 :program (admission-program :run admission-rules)
                                 :max-message-size max-message-size))
@@ -321,23 +334,31 @@ the stack, and is asked for from there."
       :report "Tell this token in the welcome."
       token)))
 
+(defun speaks-minor-p (connection minor)
+  "True when the channel of CONNECTION is of MINOR of wire 1, or of a later one."
+  (>= (second (connection-version connection)) minor))
+
 (defun greet (transport run view)
   "Say WELCOME, once per channel, before anything else of VIEW."
   (when (shiftf (transport-greeting transport) nil)
     (let* ((connection (transport-connection transport))
+           (endpoint (transport-endpoint transport))
            (token (paired-token connection)))
       (setf (transport-view transport) view
             (connection-state connection) :attached)
       (say connection
            (list :type :welcome
                  :version (connection-version connection)
-                 :run (wire-endpoint-run-id (transport-endpoint transport))
+                 :run (wire-endpoint-run-id endpoint)
                  :view view
                  :class (getf (attached-view run view) :class)
                  :commit (ui-protocol:ui-run-commit run)
                  :root (ui-protocol:ui-view-root run view)
                  :credential token
-                 :expires (and token (credential-life (connection-credential connection))))))))
+                 :expires (and token (credential-life (connection-credential connection)))
+                 :assets (and (speaks-minor-p connection 2)
+                              (loop for (name . url) in (endpoint-assets endpoint)
+                                    collect (list name url))))))))
 
 (defun frame-keys (run ops)
   "(handle key) for each create of OPS, in order."
@@ -345,10 +366,48 @@ the stack, and is asked for from there."
         when (eq kind :create)
           collect (list handle (ui-protocol:ui-handle-key run handle))))
 
+(defun node-class-ancestors (class)
+  "The names of the ui node classes above CLASS, a class name, nearest first, without UI-NODE."
+  (let ((class (find-class class))
+        (root (find-class 'ui-protocol:ui-node)))
+    (closer-mop:ensure-finalized class)
+    (loop for above in (rest (closer-mop:class-precedence-list class))
+          when (and (not (eq above root)) (subtypep above root))
+            collect (class-name above))))
+
+(defun view-catalog (connection)
+  "The classes the view says it knows, strings as \"ui-protocol:button\", and T; or NIL and NIL
+when it says nothing the run can read, or is no view of 1.2."
+  (let ((catalog (getf (connection-capabilities connection) :catalog :none)))
+    (if (and (speaks-minor-p connection 2) (listp catalog) (every #'stringp catalog))
+        (values catalog t)
+        (values nil nil))))
+
+(defun frame-classes (connection ops)
+  "(class ancestors), in strings, for each class OPS create that the view does not know."
+  (multiple-value-bind (catalog told-p) (view-catalog connection)
+    (when told-p
+      (loop for class in (remove-duplicates (loop for (kind nil class) in ops
+                                                  when (eq kind :create)
+                                                    collect class)
+                                            :from-end t)
+            for name = (symbol-text class)
+            unless (member name catalog :test #'string=)
+              collect (list name (mapcar #'symbol-text (node-class-ancestors class)))))))
+
+(defun note-nodes (transport kind ops)
+  "The view of TRANSPORT was sent OPS."
+  (let ((nodes (transport-nodes transport)))
+    (unless (eq kind :ops) (clrhash nodes))
+    (loop for (kind handle) in ops
+          do (case kind
+               (:create (setf (gethash handle nodes) t))
+               (:destroy (remhash handle nodes))))))
+
 (defun hand-over (transport run view kind ops commit &optional (from (transport-handed transport)))
   "Put the frame (KIND OPS COMMIT) of VIEW, whose ops start after the commit FROM, on its
-channel. HANDED and RULES change only when the frame is really on its way, so a frame that
-has no wire form leaves a gap the view sees."
+channel. HANDED, RULES and NODES change only when the frame is really on its way, so a frame
+that has no wire form leaves a gap the view sees."
   (let ((connection (transport-connection transport))
         (table (if (eq kind :end) nil (ui-protocol:ui-view-offline-rules run view))))
     (when (and connection (not (connection-broken connection)))
@@ -356,11 +415,13 @@ has no wire form leaves a gap the view sees."
            (append (list :type :frame :kind kind :commit commit :ops ops
                          :seen (transport-seen transport)
                          :from (if (eq kind :tree) nil from)
-                         :keys (frame-keys run ops))
+                         :keys (frame-keys run ops)
+                         :classes (frame-classes connection ops))
                    (when (or (eq kind :tree)
                              (and (eq kind :ops) (not (equal table (transport-rules transport)))))
                      (list :rules table))))
       (setf (transport-handed transport) commit)
+      (note-nodes transport kind ops)
       (unless (eq kind :end) (setf (transport-rules transport) table)))))
 
 (defun part (transport reason)
@@ -481,9 +542,11 @@ store before :AUTHENTICATE, which cannot rescue a dead credential."
 
 (defun attach-facts (run version minor credential view transport principal)
   "The facts the attach rules read: see WIRE-ATTACH-POLICY."
-  (append (list (list :version (if version :common :none))
-                (list :minor minor)
-                (list :run (if (ui-protocol:ui-run-live-p run) :live :ended))
+  (append (list (list :version (if version :common :none)))
+          ;; A rule on (:MINOR 1) holds for the minors after it too: a minor only adds.
+          (loop for spoken from (min minor 1) to minor
+                collect (list :minor spoken))
+          (list (list :run (if (ui-protocol:ui-run-live-p run) :live :ended))
                 (list :view view))
           (when credential (list (list :credential credential)))
           (when (eq view :own)
@@ -665,6 +728,27 @@ gave ID up."
 (defun refused-as-acked (event)
   (list :id (getf event :id) :status :refused :reason :acked))
 
+(defun misplaced-p (transport event)
+  "True when EVENT names a source that is no node its view was sent. The first judgement of an
+event stays: the node of one that was applied may be gone when it is sent again."
+  (let ((id (getf event :id))
+        (source (getf event :source))
+        (judged (transport-misplaced transport)))
+    (multiple-value-bind (misplaced judged-p) (gethash id judged)
+      (cond (judged-p misplaced)
+            (source (setf (gethash id judged)
+                          (not (gethash source (transport-nodes transport)))))))))
+
+(defun refused-as-misplaced (event)
+  (list :id (getf event :id) :status :refused :reason :gone
+        :text "gone: the source is no node of this view"))
+
+(defun without-source (event)
+  "EVENT as an end before 1.2 says it, which has no such key."
+  (loop for (key value) on event by #'cddr
+        unless (eq key :source)
+          collect key and collect value))
+
 (defun explained (run view result)
   "RESULT with the run's explanation when it is a refusal. A current value with no wire form
 is left out: NIL would say that the value is NIL."
@@ -680,19 +764,27 @@ is left out: NIL would say that the value is NIL."
   (let* ((run (connection-run connection))
          (transport (connection-transport connection))
          (view (transport-view transport))
-         (events (getf message :events)))
-    (flet ((acked-p (event)
-             (<= (getf event :id) (transport-acked-results transport))))
-      (let ((results (ui-protocol:ui-deliver run view (remove-if #'acked-p events))))
-        (setf (transport-seen transport)
-              (reduce #'max events :key (lambda (event) (getf event :id))
-                                   :initial-value (transport-seen transport)))
-        (say connection
-             (list :type :results
-                   :results (loop for event in events
-                                  collect (if (acked-p event)
-                                              (refused-as-acked event)
-                                              (explained run view (pop results))))))))))
+         (events (if (speaks-minor-p connection 2)
+                     (getf message :events)
+                     (mapcar #'without-source (getf message :events))))
+         ;; What the wire answers itself: (event . result).
+         (answered (loop for event in events
+                         for result = (cond ((<= (getf event :id) (transport-acked-results transport))
+                                             (refused-as-acked event))
+                                            ((misplaced-p transport event)
+                                             (refused-as-misplaced event)))
+                         when result
+                           collect (cons event result))))
+    (let ((results (ui-protocol:ui-deliver
+                    run view (remove-if (lambda (event) (assoc event answered :test #'eq)) events))))
+      (setf (transport-seen transport)
+            (reduce #'max events :key (lambda (event) (getf event :id))
+                                 :initial-value (transport-seen transport)))
+      (say connection
+           (list :type :results
+                 :results (loop for event in events
+                                collect (or (cdr (assoc event answered :test #'eq))
+                                            (explained run view (pop results)))))))))
 
 (defmethod handle-message ((connection wire-connection) (type (eql :ack)) message)
   (let ((transport (connection-transport connection))
@@ -705,7 +797,11 @@ is left out: NIL would say that the value is NIL."
                  (min commit (transport-handed transport)))))
     (when results
       (setf (transport-acked-results transport)
-            (max (transport-acked-results transport) results)))))
+            (max (transport-acked-results transport) results))
+      (loop with judged = (transport-misplaced transport)
+            for id being the hash-keys of judged
+            when (<= id results)
+              do (remhash id judged)))))
 
 (defmethod handle-message ((connection wire-connection) (type (eql :resync)) message)
   (let ((run (connection-run connection))

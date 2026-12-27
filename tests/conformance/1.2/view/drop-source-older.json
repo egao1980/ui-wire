@@ -1,0 +1,15 @@
+{
+  "name": "drop-source-older",
+  "end": "view",
+  "about": "A run of 1.1 is told no source.",
+  "setup": {"minor": 2},
+  "steps": [
+    {"expect": {"type": "hello", "versions": [1], "minor": 2}},
+    {"send": {"type": "welcome", "version": [1, 1], "run": "run-1", "view": 1, "class": "full", "commit": 1}},
+    {"send": {"type": "frame", "kind": "tree", "commit": 1, "seen": 0, "ops": [["create", 1, "ui-protocol:window", ["title", "T"]], ["create", 2, "ui-protocol:text", ["string", "a", "drag", [{"$kw": "item"}, "a"]]], ["insert", 1, 2, 0], ["create", 3, "ui-protocol:text", ["on-drop", [{"$kw": "dropped"}]]], ["insert", 1, 3, 1], ["insert", 0, 1, 0]], "keys": [[1, "w"], [2, "a"], [3, "bin"]]}},
+    {"expect": {"type": "ack", "commit": 1}},
+    {"do": "drop", "source": ["w", "a"], "path": ["w", "bin"], "payload": [[{"$kw": "item"}, "a"]]},
+    {"expect": {"type": "events", "events": [{"id": 1, "commit": 1, "handle": 3, "event": "drop", "payload": [[{"$kw": "item"}, "a"], {"$kw": "on"}, null], "source": null}]}},
+    {"expect-none": true}
+  ]
+}

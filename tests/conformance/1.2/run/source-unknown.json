@@ -1,0 +1,17 @@
+{
+  "name": "source-unknown",
+  "end": "run",
+  "about": "The source of an event is a node the view was sent. An event that names another is refused gone and does not reach the program; sent again it is refused again.",
+  "steps": [
+    {"send": {"type": "hello", "versions": [1], "minor": 2}},
+    {"expect": {"type": "welcome", "version": [1, 2], "view": 1, "commit": 1}},
+    {"expect": {"type": "frame", "kind": "tree", "commit": 1}},
+    {"send": {"type": "events", "events": [{"id": 1, "commit": 1, "handle": 2, "event": "change", "payload": ["Ada"], "source": 999}]}},
+    {"expect": {"type": "results", "results": [{"id": 1, "status": "refused", "reason": "gone", "text": {"$any": true}}]}},
+    {"expect-none": true},
+    {"send": {"type": "events", "events": [{"id": 1, "commit": 1, "handle": 2, "event": "change", "payload": ["Ada"], "source": 999}, {"id": 2, "commit": 1, "handle": 2, "event": "change", "payload": ["Bo"], "source": 3}]}},
+    {"expect": {"type": "results", "results": [{"id": 1, "status": "refused", "reason": "gone"}, {"id": 2, "status": "applied"}]}},
+    {"expect": {"type": "frame", "kind": "ops", "commit": 2, "seen": 2}},
+    {"expect-none": true}
+  ]
+}

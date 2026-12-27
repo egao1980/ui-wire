@@ -28,6 +28,10 @@
   (:documentation "The run end of this image under test: the conformance program on a
 headless run behind an endpoint."))
 
+(defun assets-datum (tree)
+  "[[name, url], ...] for :ASSETS."
+  (map 'list (lambda (row) (cons (elt row 0) (elt row 1))) tree))
+
 (defun token-check (token)
   "An AUTHENTICATE that accepts a hello with TOKEN only, and takes its principal."
   (lambda (hello)
@@ -40,7 +44,8 @@ headless run behind an endpoint."))
              (setup-options setup `(("view-access" :view-access ,#'ui-wire:wire-keyword)
                                     ("token" :authenticate ,#'token-check)
                                     ("away-timeout" :away-timeout ,#'identity)
-                                    ("commit-history" :commit-history ,#'identity))))
+                                    ("commit-history" :commit-history ,#'identity)
+                                    ("assets" :assets ,#'assets-datum))))
     (setf (harness-run harness) run
           (harness-endpoint harness) endpoint)))
 
@@ -87,6 +92,10 @@ headless run behind an endpoint."))
       tree
       (list (ui-wire:wire-keyword (elt tree 0)) (elt tree 1))))
 
+(defun catalog-datum (tree)
+  "[class, ...], wire names, for :CAPABILITIES."
+  (list :catalog (coerce tree 'list)))
+
 (defun reports-datum (tree)
   "[[event, prop], ...] for :REPORTS."
   (map 'list (lambda (pair)
@@ -113,6 +122,7 @@ headless run behind an endpoint."))
                                       ("token" :token ,#'identity)
                                       ("minor" :minor ,#'identity)
                                       ("pairing" :pairing ,#'identity)
+                                      ("catalog" :capabilities ,#'catalog-datum)
                                       ("versions" :versions ,#'ui-wire:wire-datum)
                                       ("reports" :reports ,#'reports-datum)
                                       ("reported" :reports ,#'reported-function))))))
@@ -141,6 +151,9 @@ headless run behind an endpoint."))
       (cond ((string= op "fire")
              (apply #'ui-wire:wire-view-fire view (datum "path")
                     (ui-wire:wire-keyword (member-value step "event")) (datum "payload")))
+            ((string= op "drop")
+             (apply #'ui-wire:wire-view-drop view (datum "source") (datum "path")
+                    (datum "payload")))
             ((string= op "resend") (ui-wire:wire-view-resend view (datum "id")))
             ((string= op "note")
              (ui-wire:wire-view-note view (datum "path")
@@ -168,6 +181,23 @@ children."
                  (cons "children" (tree-json children)))))
        nodes))
 
+(defun classes-json (view nodes)
+  "[[class, [ancestor, ...]], ...] for the classes among NODES and below that the run told of,
+in the order they are first met."
+  (let ((rows '()))
+    (labels ((walk (nodes)
+               (loop for (class nil nil children) in nodes
+                     do (multiple-value-bind (ancestors told-p)
+                            (ui-wire:wire-view-class-ancestors view class)
+                          (when told-p
+                            (pushnew (cons class ancestors) rows :key #'first)))
+                        (walk children))))
+      (walk nodes))
+    (map 'vector (lambda (row)
+                   (vector (cdr (first (ui-wire:wire-value (first row))))
+                           (coerce (rest row) 'vector)))
+         (reverse rows))))
+
 (defmethod conformance-state ((harness view-harness))
   (let ((view (harness-view harness)))
     (list (cons "link" (ui-wire:wire-name (ui-wire:wire-view-link view)))
@@ -182,4 +212,7 @@ children."
           (cons "rules" (message-member (list :type :frame :kind :ops :commit 0 :ops '() :seen 0
                                               :rules (ui-wire:wire-view-rules view))
                                         "rules"))
+          (cons "assets" (map 'vector (lambda (asset) (vector (car asset) (cdr asset)))
+                              (ui-wire:wire-view-assets view)))
+          (cons "classes" (classes-json view (ui-wire:wire-view-tree view)))
           (cons "tree" (tree-json (ui-wire:wire-view-tree view))))))

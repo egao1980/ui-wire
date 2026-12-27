@@ -1,0 +1,14 @@
+{
+  "name": "source-older",
+  "end": "run",
+  "about": "On a channel of 1.1 a source is a key the run does not know: it is ignored.",
+  "steps": [
+    {"send": {"type": "hello", "versions": [1], "minor": 1}},
+    {"expect": {"type": "welcome", "version": [1, 1], "view": 1, "commit": 1}},
+    {"expect": {"type": "frame", "kind": "tree", "commit": 1}},
+    {"send": {"type": "events", "events": [{"id": 1, "commit": 1, "handle": 2, "event": "change", "payload": ["Ada"], "source": 999}]}},
+    {"expect": {"type": "results", "results": [{"id": 1, "status": "applied"}]}},
+    {"expect": {"type": "frame", "kind": "ops", "commit": 2}},
+    {"expect-none": true}
+  ]
+}

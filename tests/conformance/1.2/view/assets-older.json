@@ -1,0 +1,12 @@
+{
+  "name": "assets-older",
+  "end": "view",
+  "about": "A run of 1.1 tells no assets: what looks like them is a key the view ignores.",
+  "setup": {"minor": 2},
+  "steps": [
+    {"expect": {"type": "hello", "versions": [1], "minor": 2}},
+    {"send": {"type": "welcome", "version": [1, 1], "run": "run-1", "view": 1, "class": "full", "commit": 1, "assets": [["logo", "https://assets.example/logo.png"]]}},
+    {"state": {"link": "connected", "assets": []}},
+    {"expect-none": true}
+  ]
+}
