@@ -1,5 +1,5 @@
 (defsystem "ui-wire"
-  :version "0.14.0"
+  :version "0.15.0"
   :description "The versioned wire between a ui-protocol run and a view that is not Lisp or not in the same image: messages, their JSON encoding, at-most-once events with acknowledgements, resync, credentials and pairing, and a conformance suite for both ends (slice UW)"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -15,6 +15,9 @@
                (:version "secrets-protocol" "0.4.0")
                (:version "crypto-protocol" "0.11.0")
                (:version "encoding-protocol" "0.22.2")
+               ;; 0.15.0: the host of an asset's URL.
+               (:version "quri" "0.8.0")
+               (:version "ip-protocol" "0.4.0")
                "bordeaux-threads"
                "closer-mop")
   :pathname "src"
@@ -184,6 +187,7 @@
                (:file "fact-limits-test")
                (:file "layout-test")
                (:file "note-limits-test")
+               (:file "gone-views-test")
                (:static-file "older-ends.txt"))
   :perform (test-op (o c)
                     ;; RUN-SUITE, not RUN: ROVE:RUN calls LOAD-SYSTEM, a recursive OPERATE

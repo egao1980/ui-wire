@@ -66,6 +66,11 @@ attach, with no store, and when :AUTHENTICATE accepted the hello."))
               :documentation "The entries the record of one view may have, or NIL.")
    (max-note-size :initarg :max-note-size :reader endpoint-max-note-size
                   :documentation "The characters of the key path and state of a note, or NIL.")
+   (max-gone-views :initarg :max-gone-views :reader endpoint-max-gone-views
+                   :documentation "The given-up views whose record stays in the run, or NIL.")
+   (gone :initform '() :accessor endpoint-gone
+         :documentation "(VIEW . PEER) of each view that was given up and whose record was not
+dropped since, oldest first.")
    (after-turn :initarg :after-turn :reader endpoint-after-turn
                :documentation "The program's function that is called after each turn, or NIL.")
    (turn :initform nil :accessor endpoint-turn
@@ -123,6 +128,9 @@ said on an earlier channel, or noted while away.")
   ((endpoint :initarg :endpoint :reader transport-endpoint)
    (claimed :initarg :claimed :reader transport-claimed
             :documentation "False when the view was attached with no principal: the run's default.")
+   (peer :initarg :peer :reader transport-peer
+         :documentation "Whose view it is, as far as the endpoint can tell: the principal it was
+attached for, else its CREDENTIAL, else NIL, which all share that said neither.")
    (credential :initarg :credential :reader transport-credential
                :documentation "The CREDENTIAL that attached the view, or NIL. No secret.")
    (view :initform nil :accessor transport-view)
@@ -171,7 +179,7 @@ across channels."))
                                  (admission-rules (wire-admission-rules))
                                  (max-message-size *max-message-size*)
                                  (max-facts 1024) (max-fact-size 4096)
-                                 (max-notes 1024) (max-note-size 65536)
+                                 (max-notes 1024) (max-note-size 65536) (max-gone-views 64)
                                  after-turn)
   "The run end of the wire for RUN.
 
@@ -194,11 +202,21 @@ NIL for any number. MAX-NOTE-SIZE: the characters of the key path and the state 
 JSON. At the limit an entry whose node the view does not have makes room, the first reported
 one; with none, the note is not taken and is answered as a fact is. What the record has stays,
 and no other view's record is touched.
+MAX-GONE-VIEWS: the views that were given up whose restoration record stays in the run, for a
+hand-off, NIL for any number. Counted are the views this endpoint attached that ended, in
+whatever way (a bye, the :AWAY-TIMEOUT of the run, a dead credential, UI-DETACH-VIEW), and left a
+record that is not empty; each from when the program has handled the message that the view is
+gone. Beyond the number the oldest record is dropped of the peer that has the most: the views of
+one principal, else of one credential, are one peer's, and all views with neither are one
+peer's too. Never counted or dropped is the record of a view that is connected or away, of a view
+the program or another endpoint attached, or any when the run is over.
 
 ASSETS: an alist of asset names, as an IMAGE or an ICON has them, and URLs. Every view of
 wire 1.2 is told the whole table in its welcome, whatever part of the program it shows. An
 URL is http or https with a host, and has no user, query, fragment or step up its path:
-another signals WIRE-ASSET-ERROR. The wire serves no asset, and a view cannot ask for one.
+another signals WIRE-ASSET-ERROR. The host is an IP address (IPv6 in brackets) or a name of
+letters, digits, hyphens and underscores, in any script. The wire serves no asset, and a view
+cannot ask for one.
 
 AFTER-TURN: a function that is called on the UI thread after messages were handled or frames
 were written, once for all of them, by WIRE-PUMP or, for a connection that is served, from
@@ -213,6 +231,7 @@ or asked for a frame again, whose facts have been heard by then."
   (check-type max-fact-size size-limit)
   (check-type max-notes size-limit)
   (check-type max-note-size size-limit)
+  (check-type max-gone-views size-limit)
   (check-type after-turn (or null function symbol))
   (make-instance 'wire-endpoint :run run
                                 :run-id (or run-id (fresh-run-id))
@@ -225,6 +244,7 @@ or asked for a frame again, whose facts have been heard by then."
                                 :max-message-size max-message-size
                                 :max-facts max-facts :max-fact-size max-fact-size
                                 :max-notes max-notes :max-note-size max-note-size
+                                :max-gone-views max-gone-views
                                 :after-turn after-turn))
 
 (defun wire-endpoint-authenticated-p (endpoint)
@@ -621,11 +641,48 @@ the credential may also die between the two looks, and the second one ends the s
             (t (hand-over transport run view kind ops commit)
                (when (eq kind :end) (part transport :ended)))))))
 
+;;; ---- The records of views that were given up ----
+
+(defun entry-to-drop (gone)
+  "The entry of GONE, a list of (VIEW . PEER), oldest first, that goes first: the oldest of the
+peer that has the most, so that no peer pushes out another's before its own."
+  (let ((counts (make-hash-table :test #'equal)))
+    (loop for (nil . peer) in gone do (incf (gethash peer counts 0)))
+    (let ((most (loop for count being the hash-values of counts maximize count)))
+      (find most gone :key (lambda (entry) (gethash (cdr entry) counts))))))
+
+(defun count-record (endpoint view peer)
+  "UI thread: the record of VIEW, which was given up, counts from now on. Drop what is too many.
+A view that left no record takes no place."
+  (let ((run (wire-endpoint-run endpoint)))
+    ;; Without :SECRETS a record of nothing else would read as none.
+    (when (ui-protocol:ui-restoration run view :secrets t)
+      (setf (endpoint-gone endpoint)
+            (append (endpoint-gone endpoint) (list (cons view peer))))
+      (loop while (> (length (endpoint-gone endpoint)) (endpoint-max-gone-views endpoint))
+            do (let ((entry (entry-to-drop (endpoint-gone endpoint))))
+                 (setf (endpoint-gone endpoint) (remove entry (endpoint-gone endpoint) :test #'eq))
+                 (ui-protocol:ui-forget-restoration run (car entry)))))))
+
+(defun note-gone (transport run view)
+  "RUN gave VIEW of TRANSPORT up, in whatever way. Its record is counted once the program has
+handled the message that says so, when it may hand the record off. RUN queues that message right
+after this, so the call that counts is queued by one that is before the message. A run that is
+over keeps every record: its views all end at once, and the program may save what they left."
+  (let ((endpoint (transport-endpoint transport))
+        (peer (transport-peer transport)))
+    (when (and (endpoint-max-gone-views endpoint) (ui-protocol:ui-run-live-p run))
+      (ui-protocol:ui-run-enqueue-call
+       run (lambda ()
+             (ui-protocol:ui-run-enqueue-call
+              run (lambda () (count-record endpoint view peer))))))))
+
 (defmethod ui-protocol:transport-link ((transport wire-transport) run view link)
   (ecase link
     (:connected (greet transport run view))
     (:away nil)
-    (:detached (part transport :closed))))
+    (:detached (part transport :closed)
+               (note-gone transport run view))))
 
 ;;; ---- Hello ----
 
@@ -821,6 +878,7 @@ gave ID up."
          (transport (make-instance 'wire-transport
                                    :endpoint endpoint
                                    :claimed (and principal t)
+                                   :peer (or principal (connection-credential connection))
                                    :credential (connection-credential connection))))
     (take-channel connection transport hello)
     (flet ((deny (reason &optional text)
