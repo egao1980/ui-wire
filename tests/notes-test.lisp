@@ -1,0 +1,220 @@
+(in-package #:ui-wire/tests)
+
+;;; 0.12.0 (#30): a view says its notes again on every return, and none of them replaces what
+;;; another wrote into the run's record meanwhile: another view of the same person by a
+;;; hand-off, or the program.
+
+(defparameter *place* '("w" "name"))
+
+(defun noted (run view)
+  "The state of *PLACE* in the record RUN holds for VIEW."
+  (rest (assoc *place* (ui:ui-restoration run (wire:wire-view-id view)) :test #'equal)))
+
+(defun note (view caret)
+  (wire:wire-view-note view *place* (list :caret caret)))
+
+(defun two-of-ada (run endpoint)
+  "The laptop and the phone of one person, and the connection of the laptop."
+  (let ((laptop (wire:make-wire-view :principal "Ada"))
+        (phone (wire:make-wire-view :principal "Ada")))
+    (let ((connection (link-up run endpoint laptop))
+          (other (link-up run endpoint phone)))
+      (note phone 40)
+      (settle run other phone)
+      (values laptop phone connection))))
+
+(defun hand-off (run from to)
+  (ui:ui-hand-off run (wire:wire-view-id from) (wire:wire-view-id to)))
+
+(defun agree-p (run endpoint view connection state)
+  "True when the record has STATE, and VIEW says nothing else on this return and the next."
+  (flet ((same-p ()
+           (and (equal (noted run view) state)
+                (equal (rest (assoc *place* (wire:wire-view-restoration view) :test #'equal))
+                       state))))
+    (and (same-p)
+         (progn (break-unread run connection view)
+                (link-up run endpoint view)
+                (same-p)))))
+
+(deftest a-note-the-run-did-not-read-is-taken-on-return
+  (with-run (run endpoint)
+    (multiple-value-bind (laptop phone connection) (two-of-ada run endpoint)
+      (note laptop 1)
+      (settle run connection laptop)
+      (note laptop 2)
+      (break-unread run connection laptop)
+      (ok (equal (noted run laptop) '(:caret 1)) "it was lost")
+      (setf connection (link-up run endpoint laptop))
+      (ok (equal (noted run laptop) '(:caret 2)))
+      (ok (equal (noted run phone) '(:caret 40)) "a note is of one view")
+      (break-unread run connection laptop)
+      (link-up run endpoint laptop)
+      (ok (equal (noted run laptop) '(:caret 2))))))
+
+(deftest a-hand-off-outlives-a-late-view
+  (testing "the view repeats what the run had before the hand-off"
+    (with-run (run endpoint)
+      (multiple-value-bind (laptop phone connection) (two-of-ada run endpoint)
+        (note laptop 1)
+        (settle run connection laptop)
+        (break-unread run connection laptop)
+        (hand-off run phone laptop)
+        (setf connection (link-up run endpoint laptop))
+        (ok (agree-p run endpoint laptop connection '(:caret 40))))))
+  (testing "the note was lost with the link, then came the hand-off"
+    (with-run (run endpoint)
+      (multiple-value-bind (laptop phone connection) (two-of-ada run endpoint)
+        (note laptop 1)
+        (settle run connection laptop)
+        (note laptop 2)
+        (break-unread run connection laptop)
+        (hand-off run phone laptop)
+        (setf connection (link-up run endpoint laptop))
+        (ok (agree-p run endpoint laptop connection '(:caret 40))))))
+  (testing "the note was made while away, after the hand-off: the run gets the same texts"
+    (with-run (run endpoint)
+      (multiple-value-bind (laptop phone connection) (two-of-ada run endpoint)
+        (note laptop 1)
+        (settle run connection laptop)
+        (break-unread run connection laptop)
+        (hand-off run phone laptop)
+        (note laptop 2)
+        (setf connection (link-up run endpoint laptop))
+        (ok (agree-p run endpoint laptop connection '(:caret 40))))))
+  (testing "the hand-off came while the view was connected, and the view was not told"
+    (with-run (run endpoint)
+      (multiple-value-bind (laptop phone connection) (two-of-ada run endpoint)
+        (note laptop 1)
+        (settle run connection laptop)
+        (hand-off run phone laptop)
+        (note laptop 2)
+        (break-unread run connection laptop)
+        (setf connection (link-up run endpoint laptop))
+        (ok (agree-p run endpoint laptop connection '(:caret 40)))))))
+
+(deftest a-hand-off-in-the-middle-of-a-return
+  ;; The run held nothing when the view came, so the first record it says is the hand-off's.
+  (with-run (run endpoint)
+    (multiple-value-bind (laptop phone connection) (two-of-ada run endpoint)
+      (note laptop 2)
+      (break-unread run connection laptop)
+      (setf connection (dial-frail endpoint laptop))
+      (turn run connection)
+      (hand-off run phone laptop)
+      (settle run connection laptop)
+      (ok (agree-p run endpoint laptop connection '(:caret 40))))))
+
+(deftest the-record-that-corrects-a-view-may-be-lost-too
+  (with-run (run endpoint)
+    (multiple-value-bind (laptop phone connection) (two-of-ada run endpoint)
+      (note laptop 2)
+      (break-unread run connection laptop)
+      (hand-off run phone laptop)
+      (setf connection (dial-frail endpoint laptop))
+      (turn run connection)
+      (wire:wire-view-pump laptop)
+      (turn run connection)
+      (ok (equal (noted run laptop) '(:caret 40)))
+      (break-unread run connection laptop)
+      (setf connection (link-up run endpoint laptop))
+      (ok (agree-p run endpoint laptop connection '(:caret 40))))))
+
+(deftest what-a-connected-view-notes-is-news
+  (testing "after a hand-off"
+    (with-run (run endpoint)
+      (multiple-value-bind (laptop phone connection) (two-of-ada run endpoint)
+        (note laptop 1)
+        (break-unread run connection laptop)
+        (hand-off run phone laptop)
+        (setf connection (link-up run endpoint laptop))
+        (note laptop 41)
+        (settle run connection laptop)
+        (ok (equal (noted run laptop) '(:caret 41)))
+        (break-unread run connection laptop)
+        (link-up run endpoint laptop)
+        (ok (equal (noted run laptop) '(:caret 41)) "and stays on the next return"))))
+  (testing "while away, once the view is known to have the record"
+    (with-run (run endpoint)
+      (multiple-value-bind (laptop phone connection) (two-of-ada run endpoint)
+        (note laptop 1)
+        (break-unread run connection laptop)
+        (hand-off run phone laptop)
+        (setf connection (link-up run endpoint laptop))
+        (send-program run '(:bump) connection)
+        (settle run connection laptop)
+        (break-unread run connection laptop)
+        (note laptop 42)
+        (link-up run endpoint laptop)
+        (ok (equal (noted run laptop) '(:caret 42)) "nobody wrote since")))))
+
+(defclass panels () ()
+  (:documentation "Two panels. Each view opens and closes its own."))
+
+(defmethod ui:ui-init ((program panels)) nil)
+
+(defmethod ui:ui-view ((program panels) model)
+  (declare (ignore model))
+  (ui:window (list (ui:details "A" (list (ui:text "a")) :initial-open nil :key "name")
+                   (ui:details "B" (list (ui:text "b")) :initial-open nil :key "other"))
+             :key "w"))
+
+(defun call-with-panels (function &rest run-options)
+  (let ((run (apply #'hl:make-headless-ui (make-instance 'panels) run-options)))
+    (unwind-protect (funcall function run (wire:make-wire-endpoint run :run-id "run-b"))
+      (stop run))))
+
+(deftest a-saved-record-of-a-run-that-started-again
+  (let ((laptop (wire:make-wire-view :id "laptop" :principal "Ada")))
+    (with-run (run endpoint :run-id "run-a")
+      (let ((connection (link-up run endpoint laptop)))
+        (note laptop 1)
+        (settle run connection laptop)
+        (break-unread run connection laptop)))
+    (note laptop 2)
+    (wire:wire-view-note laptop '("w") '(:width 640))
+    (call-with-panels
+     (lambda (run endpoint)
+       (let ((connection (link-up run endpoint laptop)))
+         (ok (equal (wire:wire-view-run-id laptop) "run-b"))
+         (ok (equal (rest (assoc '("w") (ui:ui-restoration run "laptop") :test #'equal))
+                    '(:width 640))
+             "an entry the saved record lacks is taken")
+         (ok (agree-p run endpoint laptop connection '(:caret 40)) "the saved one stays")))
+     :restoration '(("laptop" (("w" "name") :caret 40))))))
+
+(deftest an-event-of-the-view-is-its-own-writing
+  (call-with-panels
+   (lambda (run endpoint)
+     (multiple-value-bind (laptop phone connection) (two-of-ada run endpoint)
+       (note laptop 1)
+       (settle run connection laptop)
+       (wire:wire-view-fire laptop *place* :toggle t)
+       (settle run connection laptop)
+       (ok (equal (noted run laptop) '(:open t :caret 1)) "the run wrote the record itself")
+       (break-unread run connection laptop)
+       (wire:wire-view-note laptop *place* '(:caret 2 :open t))
+       (setf connection (link-up run endpoint laptop))
+       (ok (equal (noted run laptop) '(:caret 2 :open t)) "nobody else did")
+       (testing "but not where another had written"
+         (hand-off run phone laptop)
+         (wire:wire-view-fire laptop *place* :toggle nil)
+         (settle run connection laptop)
+         (break-unread run connection laptop)
+         (link-up run endpoint laptop)
+         (ok (equal (getf (noted run laptop) :caret) 40)))))))
+
+(deftest a-record-the-program-dropped-stays-dropped
+  (with-run (run endpoint)
+    (multiple-value-bind (laptop phone connection) (two-of-ada run endpoint)
+      (declare (ignore phone))
+      (note laptop 1)
+      (settle run connection laptop)
+      (break-unread run connection laptop)
+      (ui:ui-forget-restoration run (wire:wire-view-id laptop))
+      (setf connection (link-up run endpoint laptop))
+      (ok (null (noted run laptop)) "the run had this note once")
+      (break-unread run connection laptop)
+      (note laptop 2)
+      (link-up run endpoint laptop)
+      (ok (equal (noted run laptop) '(:caret 2)) "this one is new"))))

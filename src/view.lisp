@@ -109,8 +109,21 @@ not http or https with a host, or has a user, a query, a fragment or a step up, 
    (results :initform '() :accessor view-results :documentation "Newest first.")
    (settled :initform 0 :accessor view-settled
             :documentation "Every event up to this id has a result.")
-   (facts :initform '() :accessor view-facts :documentation "(name value), noted while away.")
-   (notes :initform '() :accessor view-notes :documentation "(key-path . state), noted while away.")
+   (facts :initform '() :accessor view-facts
+          :documentation "(name value serial), the last report of each name; the value of a
+withdrawn fact is NIL.")
+   (max-facts :initarg :max-facts :reader view-max-facts
+              :documentation "The names FACTS may have, or NIL.")
+   (reported :initform 0 :accessor view-reported
+             :documentation "The serial of the last fact or note.")
+   (notes :initform '() :accessor view-notes
+          :documentation "(key-path state serial), the last note of each key path.")
+   (max-notes :initarg :max-notes :reader view-max-notes
+              :documentation "The key paths NOTES may have, or NIL.")
+   (replayed :initform 0 :accessor view-replayed
+             :documentation "The serial of the last report that REPLAY said on this channel.")
+   (told :initform nil :accessor view-told
+         :documentation "True once the run sent a restoration record on this channel.")
    (restoration :initform '() :accessor view-restoration :reader wire-view-restoration
                 :documentation "The restoration record the run sent last.")
    (refusal :initform nil :accessor view-refusal :reader wire-view-refusal
@@ -132,7 +145,9 @@ not http or https with a host, or has a user, a query, a fragment or a step up, 
 (defun make-wire-view (&key id (class :full) root principal token pairing
                          (minor (if pairing 1 0)) (versions '(1)) capabilities
                          reports (admission-rules (wire-admission-rules))
-                         (max-message-size *max-message-size*))
+                         (max-message-size *max-message-size*)
+                         (max-facts 1024)
+                         (max-notes 1024))
   "A view that speaks the wire, link :AWAY until WIRE-VIEW-CONNECT.
 
 ID, CLASS, ROOT, PRINCIPAL, TOKEN, VERSIONS (majors) and CAPABILITIES (a plist) go into
@@ -145,6 +160,9 @@ entered, in a secret field too: it is the user's side. ADMISSION-RULES: see
 WIRE-ADMISSION-RULES.
 MAX-MESSAGE-SIZE: the characters an inbound message may have, NIL for any number; a longer
 one is malformed and is not decoded.
+MAX-FACTS, MAX-NOTES: the facts (WIRE-VIEW-SET-FACT) and the notes (WIRE-VIEW-NOTE) it keeps
+to say again on a return, NIL for any number. Beyond that the one reported longest ago is no
+longer kept: it is lost when the link broke before the run read it.
 
 MINOR: 0, the default without PAIRING, makes it an end of wire 1.0. 1: one of 1.1, which is
 told that its credential is :EXPIRED or :REVOKED. 2: one of 1.2, which is told the assets
@@ -160,6 +178,8 @@ the answer has neither code nor token.
 A TOKEN or a PAIRING that is no string signals WIRE-CREDENTIAL-ERROR, reason :NOT-A-STRING,
 with the restart USE-VALUE."
   (check-type max-message-size size-limit)
+  (check-type max-facts size-limit)
+  (check-type max-notes size-limit)
   (check-type minor (integer 0 2))
   (check-type reports (satisfies reports-p)
               "T, a function, or a list of (CLASS EVENT PROP) and (EVENT . PROP) rows")
@@ -169,7 +189,8 @@ with the restart USE-VALUE."
                               :minor (if code (max minor 1) minor)
                               :versions versions :capabilities capabilities :reports reports
                               :program (admission-program :view admission-rules)
-                              :max-message-size max-message-size)))
+                              :max-message-size max-message-size
+                              :max-facts max-facts :max-notes max-notes)))
 
 (defun wire-view-token (view)
   "The token the next hello of VIEW says, or NIL: the one it was made with, or the credential
@@ -304,7 +325,8 @@ The pairing code of a view goes on its first channel only."
   (check-attached view)
   (go-away view)
   (when (view-asked-to-pair view) (forget-code view))
-  (setf (view-channel view) channel)
+  (setf (view-channel view) channel
+        (view-told view) nil)
   (say-hello view)
   view)
 
@@ -402,27 +424,37 @@ it goes out on return: (:id ID :status :queued). An id it never gave: WIRE-ERROR
                       :sent
                       :queued))))
 
-(defun put-last-value (entry entries)
-  "ENTRIES with ENTRY in the place of the one of the same first element, or at the end."
-  (let ((old (assoc (first entry) entries :test #'equal)))
-    (if old (substitute entry old entries :test #'eq) (append entries (list entry)))))
-
 (defun wire-view-note (view key-path state)
   "Note STATE, a plist of restoration state, for the node at KEY-PATH. Sent at once, or on
-return: then the last state of each key path."
+return. Every return says the last state of each key path again. When another wrote the entry
+in the run's record meanwhile, that stays, and is the view's state from then on."
   (check-attached view)
-  (let ((entry (cons key-path state)))
-    (unless (say-now view (encode-message (list :type :restoration :entries (list entry))))
-      (setf (view-notes view) (put-last-value entry (view-notes view)))))
+  (let ((text (encode-message (list :type :restoration :entries (list (cons key-path state))))))
+    (setf (view-notes view)
+          (keep-last view key-path state (view-notes view) (view-max-notes view)))
+    (say-now view text))
   view)
 
+(defun keep-last (view key datum entries limit)
+  "ENTRIES, (key datum serial) each, with DATUM as what VIEW reported last of KEY, in the place
+of what it reported before. Beyond LIMIT keys the one reported longest ago goes."
+  (let* ((entry (list key datum (incf (view-reported view))))
+         (old (assoc key entries :test #'equal))
+         (kept (if old
+                   (substitute entry old entries :test #'eq)
+                   (append entries (list entry)))))
+    (if (and limit (> (length kept) limit))
+        (remove (reduce #'min kept :key #'third) kept :key #'third)
+        kept)))
+
 (defun wire-view-set-fact (view name value)
-  "Report the view fact NAME; NIL retracts it. Sent at once, or on return: then the last
-value of each name."
+  "Report the view fact NAME; NIL retracts it. Sent at once, or on return. Every return says the
+last value of each name again: what was sent on a link that broke may never have been read."
   (check-attached view)
-  (let ((fact (list name value)))
-    (unless (say-now view (encode-message (list :type :facts :facts (list fact))))
-      (setf (view-facts view) (put-last-value fact (view-facts view)))))
+  (let ((text (encode-message (list :type :facts :facts (list (list name value))))))
+    (setf (view-facts view)
+          (keep-last view name value (view-facts view) (view-max-facts view)))
+    (say-now view text))
   view)
 
 (defun wire-view-close (view)
@@ -513,15 +545,17 @@ one that waits goes to the node of the same class at its key path, and so does i
           (view-link view) :detached)))
 
 (defun replay (view)
-  "The first frame on this channel is applied: send what waited (rule 6). What the channel does
-not take waits for the next."
+  "The first frame on this channel is applied: say every fact and note again, then send the
+events that waited (rule 6). What the channel does not take waits for the next."
   (setf (view-synced view) t)
-  (when (and (view-facts view)
-             (say view (list :type :facts :facts (view-facts view))))
-    (setf (view-facts view) '()))
-  (when (and (view-notes view)
-             (say view (list :type :restoration :entries (view-notes view))))
-    (setf (view-notes view) '()))
+  (setf (view-replayed view) (view-reported view))
+  (when (view-facts view)
+    (say view (list :type :facts
+                    :facts (loop for (name value) in (view-facts view) collect (list name value)))))
+  (when (view-notes view)
+    (say view (list :type :restoration
+                    :entries (loop for (key-path state) in (view-notes view)
+                                   collect (cons key-path state)))))
   (let ((events (events-of-status view :sent)))
     (dolist (event (events-of-status view :waiting))
       (setf (event-status event) :sent
@@ -615,7 +649,18 @@ not take waits for the next."
         (view-detach-reason view) (getf message :reason)))
 
 (defmethod handle-message ((view wire-view) (type (eql :restoration)) message)
-  (setf (view-restoration view) (getf message :entries)))
+  "The first record on a channel is what the run held when the view came. A later one says that
+an entry another wrote stays: what REPLAY said of it is given up."
+  (let ((record (getf message :entries)))
+    (setf (view-restoration view) record)
+    (if (view-told view)
+        (setf (view-notes view)
+              (loop for note in (view-notes view)
+                    for told = (assoc (first note) record :test #'equal)
+                    collect (if (and told (<= (third note) (view-replayed view)))
+                                (list (first note) (rest told) (third note))
+                                note)))
+        (setf (view-told view) t))))
 
 (defmethod handle-message ((view wire-view) (type (eql :ping)) message)
   (say view (pong message)))
