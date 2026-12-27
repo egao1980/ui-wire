@@ -51,6 +51,8 @@
     ((:type :link :link :detached :reason :ended)
      "{\"type\":\"link\",\"link\":\"detached\",\"reason\":\"ended\"}")
     ((:type :link :link :detached) "{\"type\":\"link\",\"link\":\"detached\"}")
+    ((:type :layout :commit 12 :rectangles ((5 (0 0 180 400)) (7 (-8 0 712 352))))
+     "{\"type\":\"layout\",\"commit\":12,\"rectangles\":[[5,[0,0,180,400]],[7,[-8,0,712,352]]]}")
     ;; both ways
     ((:type :restoration :entries ((("w" "name") :caret 3 :selection (1 2))))
      "{\"type\":\"restoration\",\"entries\":[[[\"w\",\"name\"],[\"caret\",3,\"selection\",[1,2]]]]}")
@@ -98,12 +100,13 @@
                 :optional (:from :keys :rules :classes))
                (:results :direction :to-view :required (:results) :optional ())
                (:link :direction :to-view :required (:link) :optional (:reason))
+               (:layout :direction :to-view :required (:commit :rectangles) :optional ())
                (:restoration :direction :both :required (:entries) :optional (:replace))
                (:ping :direction :both :required () :optional (:n))
                (:pong :direction :both :required () :optional (:n))
                (:error :direction :both :required (:reason) :optional (:of :text)))))
   (ok (equal (wire:wire-reserved-types) '(:call :reply :cancel :module :bulk)))
-  (ok (equal (wire:wire-versions) '((1 2))))
+  (ok (equal (wire:wire-versions) '((1 3))))
   (testing "each call returns a fresh list"
     (ok (not (eq (wire:wire-message-types) (wire:wire-message-types))))))
 

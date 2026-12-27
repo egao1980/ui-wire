@@ -463,7 +463,7 @@ messages read, in order: the last one is of that type, unless none came."
 
 (deftest an-end-of-1.1-is-told-so
   (testing "the minor both ends have"
-    (dolist (row '((1 (1 1)) (0 (1 0)) (7 (1 2))))
+    (dolist (row '((1 (1 1)) (0 (1 0)) (7 (1 3))))
       (destructuring-bind (minor version) row
         (with-run (run endpoint)
           (let ((welcome (first (answers run endpoint :minor minor))))

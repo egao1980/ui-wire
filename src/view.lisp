@@ -168,7 +168,8 @@ MINOR: 0, the default without PAIRING, makes it an end of wire 1.0. 1: one of 1.
 told that its credential is :EXPIRED or :REVOKED. 2: one of 1.2, which is told the assets
 (WIRE-VIEW-ASSET-URL), says the source of a drop (WIRE-VIEW-DROP) and, when CAPABILITIES
 have a :CATALOG, a list of the classes it knows as \"ui-protocol:button\", is told what any
-other class is a kind of (WIRE-VIEW-CLASS-ANCESTORS).
+other class is a kind of (WIRE-VIEW-CLASS-ANCESTORS). 3: one of 1.3, which is told where the
+run puts nodes (WIRE-VIEW-RECTANGLE).
 
 PAIRING: a pairing code as the person typed it; the minor is 1 at least. The first hello says
 it and names no ID and no TOKEN; the credential of the welcome is the view's token from then
@@ -180,7 +181,7 @@ with the restart USE-VALUE."
   (check-type max-message-size size-limit)
   (check-type max-facts size-limit)
   (check-type max-notes size-limit)
-  (check-type minor (integer 0 2))
+  (check-type minor (integer 0 3))
   (check-type reports (satisfies reports-p)
               "T, a function, or a list of (CLASS EVENT PROP) and (EVENT . PROP) rows")
   (let ((code (secret-of pairing)))
@@ -220,6 +221,12 @@ not in the :CATALOG of the view's capabilities."
       (gethash (if (stringp class) class (symbol-text class)) (view-ancestors view))
     (values (copy-list ancestors) told-p)))
 
+(defun wire-view-rectangle (view key-path)
+  "Where the run puts the node at KEY-PATH in its container, (left top width height), or NIL:
+nobody said, or VIEW has no such node. A fresh list of integers."
+  (let ((node (node-at (view-tree view) key-path)))
+    (and node (copy-list (node-rectangle node)))))
+
 (defun wire-view-frames (view &key clear)
   "The frames applied, oldest first, (kind ops commit) each. CLEAR: and forget them."
   (prog1 (reverse (view-frames view))
@@ -235,9 +242,9 @@ not in the :CATALOG of the view's capabilities."
   (reverse (remove-if-not (lambda (event) (member (event-status event) statuses))
                           (view-events view))))
 
-(defun told-1.2-p (view)
-  "True when the last WELCOME of VIEW was of wire 1.2 or a later minor."
-  (>= (or (second (wire-view-version view)) 0) 2))
+(defun told-minor-p (view minor)
+  "True when the last WELCOME of VIEW was of MINOR of wire 1 or of a later one."
+  (>= (or (second (wire-view-version view)) 0) minor))
 
 (defun event-message (view event)
   "EVENT as the plist that goes on the wire. A run before 1.2 is told no source."
@@ -246,7 +253,7 @@ not in the :CATALOG of the view's capabilities."
           (list :handle (event-handle event) :event (event-name event))
           (when (event-payload event) (list :payload (event-payload event)))
           (when (event-queued event) (list :queued t))
-          (when (and (event-source event) (told-1.2-p view)) (list :source (event-source event)))))
+          (when (and (event-source event) (told-minor-p view 2)) (list :source (event-source event)))))
 
 (defun wire-view-outbox (view)
   "The events that wait for the link, in order, a plist each."
@@ -615,7 +622,7 @@ events that waited (rule 6). What the channel does not take waits for the next."
     (setf (view-id view) id
           (view-run-id view) run
           (view-version view) version
-          (view-assets view) (and (told-1.2-p view)
+          (view-assets view) (and (told-minor-p view 2)
                                   (loop for (name url) in assets
                                         when (asset-url-p url)
                                           collect (cons name url)))
@@ -661,6 +668,18 @@ an entry another wrote stays: what REPLAY said of it is given up."
                                 (list (first note) (rest told) (third note))
                                 note)))
         (setf (view-told view) t))))
+
+(defmethod handle-message ((view wire-view) (type (eql :layout)) message)
+  "Rectangles, a handle and (left top width height) each. Those of a node VIEW does not have
+are ignored, and so is a message for a tree it does not have yet: it asks for that frame, and
+the run says every rectangle again."
+  (cond ((not (told-minor-p view 3))
+         (say view (notice :unknown-message message)))
+        ((<= (getf message :commit) (or (wire-view-commit view) -1))
+         (loop with nodes = (tree-nodes (view-tree view))
+               for (handle rectangle) in (getf message :rectangles)
+               for node = (gethash handle nodes)
+               when node do (setf (node-rectangle node) rectangle)))))
 
 (defmethod handle-message ((view wire-view) (type (eql :ping)) message)
   (say view (pong message)))

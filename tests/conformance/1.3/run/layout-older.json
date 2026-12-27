@@ -1,0 +1,18 @@
+{
+  "name": "layout-older",
+  "end": "run",
+  "about": "A view of 1.2 is told no rectangle, and no ping. One that sends a layout is told that the run knows no such message: it travels the other way.",
+  "steps": [
+    {"send": {"type": "hello", "versions": [1], "principal": "Ada", "minor": 2}},
+    {"expect": {"type": "welcome", "version": [1, 2], "view": 1, "commit": 1}},
+    {"expect": {"type": "frame", "kind": "tree", "commit": 1}},
+    {"do": "layout", "rectangles": [[2, [0, 0, 100, 40]]]},
+    {"send": {"type": "ack", "commit": 1, "results": 0}},
+    {"do": "layout", "rectangles": [[2, [0, 0, 120, 40]]]},
+    {"send": {"type": "resync"}},
+    {"expect": {"type": "frame", "kind": "tree", "commit": 1}},
+    {"expect-none": true},
+    {"send": {"type": "layout", "commit": 1, "rectangles": []}},
+    {"expect": {"type": "error", "reason": "unknown-message", "of": "layout"}}
+  ]
+}

@@ -62,6 +62,14 @@ attach, with no store, and when :AUTHENTICATE accepted the hello."))
               :documentation "The facts one view may have, or NIL.")
    (max-fact-size :initarg :max-fact-size :reader endpoint-max-fact-size
                   :documentation "The characters of the name and value of a fact, or NIL.")
+   (after-turn :initarg :after-turn :reader endpoint-after-turn
+               :documentation "The program's function that is called after each turn, or NIL.")
+   (turn :initform nil :accessor endpoint-turn
+         :documentation "True when something passed since AFTER-TURN was called.")
+   (turn-queued :initform nil :accessor endpoint-turn-queued
+                :documentation "True while the call of AFTER-TURN waits in the run's queue.")
+   (bare :initform '() :accessor endpoint-bare
+         :documentation "The views that lost the rectangles they were told, since that call.")
    (lock :initform (bordeaux-threads:make-lock "ui-wire endpoint") :reader endpoint-lock)
    (connections :initform '() :accessor endpoint-connections :documentation "Newest first.")
    (transports :initform (make-hash-table :test #'equal) :reader endpoint-transports
@@ -96,6 +104,11 @@ attach, with no store, and when :AUTHENTICATE accepted the hello."))
 said on an earlier channel, or noted while away.")
    (told :initform nil :accessor connection-told
          :documentation "True once a restoration record was sent on it.")
+   (layout :initform nil :accessor connection-layout
+           :documentation "(COMMIT . RECTANGLES) that wait for the peer to catch up, or NIL.")
+   (layouts :initform 0 :accessor connection-layouts :documentation "The LAYOUTs sent.")
+   (layouts-read :initform 0 :accessor connection-layouts-read
+                 :documentation "The LAYOUTs the peer is known to have read.")
    (handed :initform 0 :accessor connection-handed
            :documentation "The texts in the run's queue. Guarded by LOCK, as is HANDED-SIZE.")
    (handed-size :initform 0 :accessor connection-handed-size
@@ -152,7 +165,8 @@ across channels."))
                                  (versions '(1))
                                  (admission-rules (wire-admission-rules))
                                  (max-message-size *max-message-size*)
-                                 (max-facts 1024) (max-fact-size 4096))
+                                 (max-facts 1024) (max-fact-size 4096)
+                                 after-turn)
   "The run end of the wire for RUN.
 
 RUN-ID: a string that names this run to a view that returns; the default is unique.
@@ -173,13 +187,20 @@ more than the one before it, whichever view reports it.
 ASSETS: an alist of asset names, as an IMAGE or an ICON has them, and URLs. Every view of
 wire 1.2 is told the whole table in its welcome, whatever part of the program it shows. An
 URL is http or https with a host, and has no user, query, fragment or step up its path:
-another signals WIRE-ASSET-ERROR. The wire serves no asset, and a view cannot ask for one."
+another signals WIRE-ASSET-ERROR. The wire serves no asset, and a view cannot ask for one.
+
+AFTER-TURN: a function that is called on the UI thread after messages were handled or frames
+were written, once for all of them, by WIRE-PUMP or, for a connection that is served, from
+the run's queue. It is the place to solve layouts and to call WIRE-SEND-LAYOUT. Its argument
+is the list of the views that lost the rectangles they were told: a view that came, came back
+or asked for a frame again, whose facts have been heard by then."
   (check-type run-id (or null string))
   (check-type credentials (or null credential-store))
   (check-type attach-rules (or null policy-protocol:policy))
   (check-type max-message-size size-limit)
   (check-type max-facts size-limit)
   (check-type max-fact-size size-limit)
+  (check-type after-turn (or null function symbol))
   (make-instance 'wire-endpoint :run run
                                 :run-id (or run-id (fresh-run-id))
                                 :authenticate authenticate
@@ -189,7 +210,8 @@ another signals WIRE-ASSET-ERROR. The wire serves no asset, and a view cannot as
                                 :versions versions
                                 :program (admission-program :run admission-rules)
                                 :max-message-size max-message-size
-                                :max-facts max-facts :max-fact-size max-fact-size))
+                                :max-facts max-facts :max-fact-size max-fact-size
+                                :after-turn after-turn))
 
 (defun wire-endpoint-authenticated-p (endpoint)
   "True when ENDPOINT was made with :AUTHENTICATE or :CREDENTIALS, so that no hello is taken
@@ -461,6 +483,38 @@ when it says nothing the run can read, or is no view of 1.2."
                (:create (setf (gethash handle nodes) t))
                (:destroy (remhash handle nodes))))))
 
+(defun end-turn (endpoint)
+  "UI thread, outside a commit: call the program's AFTER-TURN when something passed. The views
+it was told of are not forgotten when it signals."
+  (when (and (shiftf (endpoint-turn endpoint) nil)
+             (ui-protocol:ui-run-live-p (wire-endpoint-run endpoint)))
+    (let ((bare (endpoint-bare endpoint)))
+      (funcall (endpoint-after-turn endpoint)
+               (remove-if-not (lambda (view) (view-transport endpoint view)) bare))
+      (setf (endpoint-bare endpoint)
+            (set-difference (endpoint-bare endpoint) bare :test #'equal)))))
+
+(defun note-turn (connection)
+  "UI thread: something passed on CONNECTION. Nobody pumps one that is served, so the run is
+asked to call END-TURN after what waits in its queue."
+  (let ((endpoint (connection-endpoint connection)))
+    (when (endpoint-after-turn endpoint)
+      (setf (endpoint-turn endpoint) t)
+      (when (and (connection-served connection) (not (endpoint-turn-queued endpoint)))
+        (setf (endpoint-turn-queued endpoint)
+              (give-to-run connection
+                           (lambda ()
+                             (setf (endpoint-turn-queued endpoint) nil)
+                             (end-turn endpoint))))))))
+
+(defun note-bare (connection)
+  "The view of CONNECTION has none of the rectangles it was told, or may not have them."
+  (setf (connection-layout connection) nil)
+  (let ((endpoint (connection-endpoint connection)))
+    (when (and (endpoint-after-turn endpoint) (speaks-minor-p connection 3))
+      (pushnew (wire-connection-view connection) (endpoint-bare endpoint) :test #'equal)
+      (note-turn connection))))
+
 (defun hand-over (transport run view kind ops commit &optional (from (transport-handed transport)))
   "Put the frame (KIND OPS COMMIT) of VIEW, whose ops start after the commit FROM, on its
 channel. HANDED, RULES and NODES change only when the frame is really on its way, so a frame
@@ -480,6 +534,7 @@ that has no wire form leaves a gap the view sees."
                                   (or new-table-p (< (or from 0) (transport-rules-commit transport)))))
                      (list :rules table))))
       (setf (transport-handed transport) commit)
+      (note-turn connection)
       (note-nodes transport kind ops)
       (unless (eq kind :end)
         (when new-table-p
@@ -879,7 +934,8 @@ is left out: NIL would say that the value is NIL."
       (setf (transport-acked-commit transport)
             (max (or (transport-acked-commit transport) 0)
                  (min commit (transport-handed transport)))))
-    (setf (connection-returning connection) nil)
+    (when (shiftf (connection-returning connection) nil)
+      (note-bare connection))
     (when (transport-acked-commit transport)
       (note-told connection transport (transport-acked-commit transport)))
     (when results
@@ -896,7 +952,8 @@ is left out: NIL would say that the value is NIL."
         (commit (getf message :commit)))
     (multiple-value-bind (kind ops current)
         (ui-protocol:ui-resync run commit :view (transport-view transport))
-      (hand-over transport run (transport-view transport) kind ops current commit))))
+      (hand-over transport run (transport-view transport) kind ops current commit))
+    (note-bare connection)))
 
 (defmacro peer-data ((connection message) &body body)
   "BODY gives the run what a peer sent. What the run rejects is answered, not signalled."
@@ -904,11 +961,7 @@ is left out: NIL would say that the value is NIL."
      ((or ui-protocol:ui-error type-error) ()
        (say ,connection (notice :malformed ,message)))))
 
-;;; ---- Restoration ----
-;;;
-;;; A view says its notes again on each return, so a note may be older than what the run holds:
-;;; a hand-off or the program may have written the entry meanwhile. The run tells by what it
-;;; took from the view last. Where another wrote, the run's entry stays and the view is told.
+;;; ---- Facts ----
 
 (defun refused-fact (connection name value)
   "Why the fact NAME with VALUE is not taken from the view of CONNECTION, or NIL. One may
@@ -944,6 +997,12 @@ always go."
                   (let ((answer (notice :malformed message)))
                     (setf (getf answer :text) why-not)
                     (say connection answer)))))
+
+;;; ---- Restoration ----
+;;;
+;;; A view says its notes again on each return, so a note may be older than what the run holds:
+;;; a hand-off or the program may have written the entry meanwhile. The run tells by what it
+;;; took from the view last. Where another wrote, the run's entry stays and the view is told.
 
 (defun noted-state (key-path entries)
   "The state of KEY-PATH in ENTRIES, or NIL."
@@ -1022,6 +1081,66 @@ holds no more stays gone."
           (take-on-return connection entries replace)
           (take-entries connection entries replace)))))
 
+;;; ---- Rectangles (wire 1.3) ----
+;;;
+;;; A view that reads slowly must not get rectangles that newer ones have replaced: one LAYOUT
+;;; is on its way at a time, with a PING behind it. What comes until its PONG is merged.
+
+(defun rectangles-p (object)
+  "True for a list of (HANDLE LEFT TOP WIDTH HEIGHT), integers."
+  (and (proper-list-p object)
+       (every (lambda (row)
+                (and (proper-list-p row) (= (length row) 5)
+                     (every #'exactp row)
+                     (destructuring-bind (handle left top width height) row
+                       (declare (ignore left top))
+                       (and (countp handle) (countp width) (countp height)))))
+              object)))
+
+(defun merged-rectangles (old new)
+  "OLD without the rows of the handles in NEW, and then NEW."
+  (if (null old)
+      new
+      (let ((replaced (make-hash-table)))
+        (dolist (row new) (setf (gethash (first row) replaced) t))
+        (append (remove-if (lambda (row) (gethash (first row) replaced)) old) new))))
+
+(defun say-layout (connection)
+  "Send the rectangles that wait, unless the peer has not read the last ones yet. A node the
+view does not have any more needs none."
+  (when (= (connection-layouts connection) (connection-layouts-read connection))
+    (destructuring-bind (&optional commit . rows) (shiftf (connection-layout connection) nil)
+      (let* ((nodes (transport-nodes (connection-transport connection)))
+             (rectangles (loop for (handle . rectangle) in rows
+                               when (gethash handle nodes) collect (list handle rectangle))))
+        (when rectangles
+          (say connection (list :type :layout :commit commit :rectangles rectangles))
+          (say connection (list :type :ping :n (incf (connection-layouts connection)))))))))
+
+(defun wire-send-layout (endpoint view commit rectangles)
+  "UI thread: tell VIEW, a view id of ENDPOINT, where nodes go. RECTANGLES is a list of (HANDLE
+LEFT TOP WIDTH HEIGHT), integers, relative to the node's container; COMMIT is that of the tree
+they are for, which VIEW has been handed. Returns true when VIEW will be told. While it has not
+read the last ones these wait, and a newer rectangle of a handle replaces the older one.
+
+NIL when it will not: VIEW is away, is an end before wire 1.3, or has not yet said what it
+reports on this channel. Then it is among the views AFTER-TURN is told of once it can be told,
+and it needs every rectangle, not only those that are new."
+  (check-type commit (integer 0))
+  (check-type rectangles (satisfies rectangles-p) "a list of (handle left top width height)")
+  (let* ((transport (view-transport endpoint view))
+         (connection (and transport (transport-connection transport))))
+    (when (and connection
+               (listening-p connection)
+               (not (connection-broken connection))
+               (not (connection-returning connection))
+               (speaks-minor-p connection 3)
+               (not (session-over connection)))
+      (setf (connection-layout connection)
+            (cons commit (merged-rectangles (rest (connection-layout connection)) rectangles)))
+      (say-layout connection)
+      t)))
+
 (defmethod handle-message ((connection wire-connection) (type (eql :bye)) message)
   (declare (ignore message))
   (setf (transport-parting (connection-transport connection)) t)
@@ -1035,7 +1154,11 @@ holds no more stays gone."
   (say connection (pong message)))
 
 (defmethod handle-message ((connection wire-connection) (type (eql :pong)) message)
-  (declare (ignore message)))
+  "The answer to the ping behind a LAYOUT says that the peer has read that far."
+  (when (and (equal (getf message :n) (connection-layouts connection))
+             (plusp (connection-layouts connection)))
+    (setf (connection-layouts-read connection) (connection-layouts connection))
+    (say-layout connection)))
 
 (defmethod handle-message ((connection wire-connection) (type (eql :error)) message)
   (declare (ignore message)))
@@ -1057,6 +1180,7 @@ holds no more stays gone."
         (lost connection)
         (progn (unless (end-session connection)
                  (let ((*answering* t)) (handle-text connection text)))
+          (note-turn connection)
           (flush connection)))))
 
 (defun drain (connection)
@@ -1081,6 +1205,7 @@ the answers. Returns the number of messages handled. Nothing a peer sends signal
   (flush connection)
   (let ((count (drain connection)))
     (refuse-orphan connection)
+    (end-turn (connection-endpoint connection))
     (flush connection)
     ;; A send that failed ended the channel: read it to its end.
     (if (connection-broken connection)

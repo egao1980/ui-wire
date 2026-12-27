@@ -4,11 +4,11 @@ The versioned wire between a [ui-protocol](https://github.com/egao1980/ui-protoc
 
 Contract: [ui.md, UW contract](https://github.com/egao1980/cl-stack/blob/main/docs/capabilities/ui.md#uw-contract).
 
-**Status:** 0.12.0. Both ends speak wire version 1.2: 1.1 is credentials and pairing, 1.2 the classes a view does not know, assets and the source of a drop. The run end serves ends of 1.0 and 1.1; the view end is one of 1.0 unless it is given a pairing code or a `:minor`. The channels (memory, streams, WebSocket) and the conformance suite, with scripts of 1.0 and 1.2 for both ends and of 1.1 for the view end, are built and pass their tests.
+**Status:** 0.13.0. Both ends speak wire version 1.3: 1.1 is credentials and pairing, 1.2 the classes a view does not know, assets and the source of a drop, 1.3 where nodes go in a view that solves no layout. The run end serves ends of every earlier minor; the view end is one of 1.0 unless it is given a pairing code or a `:minor`. The channels (memory, streams, WebSocket) and the conformance suite, with scripts of 1.0, 1.2 and 1.3 for both ends and of 1.1 for the view end, are built and pass their tests.
 
 ## What the wire is
 
-A run and a view exchange whole messages over a channel. Each message is one JSON object with a `type`. The wire is version 1.2. It carries what ui-protocol 0.7.0 gives a transport and takes from a view: frames, events and their results, link changes, restoration records and view facts.
+A run and a view exchange whole messages over a channel. Each message is one JSON object with a `type`. The wire is version 1.3. It carries what ui-protocol 0.7.0 gives a transport and takes from a view: frames, events and their results, link changes, restoration records and view facts.
 
 | Type | Direction | Carries |
 |------|-----------|---------|
@@ -23,6 +23,7 @@ A run and a view exchange whole messages over a channel. Each message is one JSO
 | `restoration` | both | restoration records per key path |
 | `facts` | view to run | view facts (a width, a theme) |
 | `link` | run to view | the run gave the view up |
+| `layout` | run to view | where nodes go in their containers (wire 1.3) |
 | `bye` | view to run | the view closes on purpose |
 | `ping`, `pong`, `error` | both | liveness, and a notice about a message the receiver could not use |
 
@@ -272,6 +273,40 @@ Three optional keys, and no new message. Each is said only on a channel whose `h
 - The source is a node the view was sent and still has. An event that names another is refused `gone` and does not reach the program; sent again it is refused again.
 - In Lisp `(wire-view-drop view source-path target-path payload position key)` makes the drop, and says the source when the run is of 1.2. After a new run the source of a drop that waited is found again by its key path, as its target is; without it the drop is `gone`.
 
+## Wire 1.3: where nodes go
+
+A view that solves no constraints, such as one in another language, reports the sizes of its containers as facts, and the run solves for it. One message brings the answer:
+
+```json
+{"type":"layout","commit":12,"rectangles":[[5,[0,0,180,400]],[7,[188,0,712,352]]]}
+```
+
+- A row is a handle and left, top, width and height: integers of less than 2^53, the last two not negative, relative to the top left corner of the node's own container. A message names the nodes whose place is new; the others stay where they are.
+- `commit` is the tree they are for. The frame of it was sent before. A layout is no commit, so other views are sent nothing for it, and it is not acknowledged.
+- It is said only on a channel whose `hello` has `minor` 3. An end of an earlier minor gets the texts it got before.
+- A view ignores a handle it has no node for, and a whole message for a commit it does not have. A message with a number that is not as above is `malformed`, and nothing of it is taken.
+- **Said again.** After the first `ack` on a channel and after a `resync` the view may have none, and the run says every one. By the first `ack` it has heard the facts, which a view says again on each return.
+- **A slow view.** The run sends a `ping` behind each layout and no other layout before its `pong`. What comes meanwhile waits, and a newer rectangle of a node takes the place of the older. So a view that lags in a drag gets the last rectangles and not each one between. A view end only has to answer `ping`, as before.
+
+**In Lisp, the run end.** ui-wire solves nothing and does not depend on [ui-layout](https://github.com/egao1980/ui-layout). `:after-turn` is a function called on the UI thread after messages were handled or frames were written, once for all of them. It is given the views that have lost their rectangles.
+
+```lisp
+(defvar *layouts*)
+(defvar *endpoint*
+  (ui-wire:make-wire-endpoint
+   *run* :after-turn (lambda (lost)
+                       (dolist (view lost)
+                         (ui-layout:repeat-view-layouts *layouts* view))
+                       (ui-layout:update-view-layouts *layouts*))))
+(setf *layouts* (ui-layout:make-view-layouts
+                 *run* (lambda (view commit rectangles)
+                         (ui-wire:wire-send-layout *endpoint* view commit rectangles))))
+```
+
+Set `*layouts*` before the endpoint takes a view. `(wire-send-layout endpoint view commit '((5 0 0 180 400)))` returns true when the view is told, now or after its `pong`. It is `NIL` for a view that is away, that is of an earlier minor, or that has not said its first `ack` on this channel; one of 1.3 is among the lost ones later.
+
+**In Lisp, the view end.** `(make-wire-view :minor 3 …)` and `(wire-view-rectangle view key-path)` → `(left top width height)`, or `NIL` when nobody said. The rectangle goes with its node.
+
 ## The conformance suite
 
 `tests/conformance/` is data. It is the same for every implementation of an end, in any language.
@@ -280,10 +315,11 @@ Three optional keys, and no new message. Each is said only on a channel whose `h
 - `run/*.json`: 26 scripts for an implementation of the **run end**. The suite plays the view. New in 0.11.0 is `return-unread`; a run end that answers a view with no commit and no `ack` with the ops since the last frame it sent, as ui-wire did before, fails it.
 - `view/*.json`: 26 scripts for an implementation of the **view end**. The suite plays the run. New in 0.12.0 is `return-report`; a view end that says on a return only what it noted while away, as ui-wire did before, fails it. The ten whose `setup` has a `minor` are of wire 1.1; an end of 1.0 leaves them out.
 - `1.2/run/*.json` and `1.2/view/*.json`: 6 and 6 scripts of wire 1.2, for an end that speaks it. They are in their own directory, so an earlier end plays the same files as before.
+- `1.3/run/*.json` and `1.3/view/*.json`: 5 and 5 scripts of wire 1.3, in the same way.
 - `gallery/*.json`: 12 more scripts for a view end, programs of a gallery run with their scripts: ten of ui-protocol's, and `workbench` and `dialog` of ui-layout's (0.11.0). They have the frames of the whole vocabulary; the scripts of `view/` use four classes.
 - `values.json`: the value table as vectors, for the codec of an end.
 
-`(conformance-scripts)`, `(conformance-scripts :minor 2)`, `(conformance-gallery-sessions)` and `(conformance-value-vectors)` give their pathnames.
+`(conformance-scripts)`, `(conformance-scripts :minor 2)`, `(conformance-scripts :minor 3)`, `(conformance-gallery-sessions)` and `(conformance-value-vectors)` give their pathnames.
 
 A script is `{"name", "end", "about", "setup", "steps"}`. Each step is one of:
 
@@ -322,7 +358,7 @@ In a pattern `{"$any": true}` matches anything, `{"$bind": "x"}` matches and rem
 
 A session is a script as any other, and one player plays them all. It needs two things more of a view's harness: the `setup` key `reported`, and `tree` in a `state` step, which the last step names. They were recorded by `ui-wire/sessions`: `(ui-wire.sessions:write-gallery-sessions)` writes them again, `(record-gallery-session :form)` returns one as data, and a name that is no session signals `gallery-session-unknown` (`use-value`: another name). Their views are of wire 1.0.
 
-`workbench` and `dialog` have a class of another library, `ui-layout:constrained`, with constraints among its props, and the sizes a view reports as facts (`do` `fact`). The names of some constraints are symbols of the package `ui-layout/gallery`. An end takes `ui-layout` and `ui-layout/gallery` into its list of packages (below) and shows the node's children as best it can. In Lisp, load the system `ui-layout/gallery` first, or these are unknown symbols and both scripts fail. The rectangles that the constraints give are in neither session: they do not reach a view yet ([ui-layout#4](https://github.com/egao1980/ui-layout/issues/4)).
+`workbench` and `dialog` have a class of another library, `ui-layout:constrained`, with constraints among its props, and the sizes a view reports as facts (`do` `fact`). The names of some constraints are symbols of the package `ui-layout/gallery`. An end takes `ui-layout` and `ui-layout/gallery` into its list of packages (below) and shows the node's children as best it can. In Lisp, load the system `ui-layout/gallery` first, or these are unknown symbols and both scripts fail. The rectangles that the constraints give are in neither session: a view of 1.0 is not told them.
 
 ### What an end that is not Lisp does
 
@@ -390,6 +426,7 @@ A run end runs the conformance program, which the contract specifies: a window w
 | run | `message` | `message`: a wire value | sends the decoded value to the program |
 | run | `advance` | `seconds`: a number | moves the run's clock |
 | run | `quit` | | ends the run |
+| run | `layout` | `rectangles`: rows as in the message `layout` | the program puts these nodes there: every view is told, for the tree as it is now. The harness keeps the last rectangle of each node, and says all of them to a view that has lost its own. Only scripts of 1.3 have it |
 | view | `fire` | `path`: an array of keys; `event`: a name; `payload`: an array of wire values, optional | the user acts on the node at the key path |
 | view | `drop` | `source`: the key path of the node that is dragged; `path`: that of the node it is dropped on; `payload`: `[drag]`, or `[drag, position, key]` | the user drops one on the other: the event `drop` with that payload, position `on` and key null when they are left out. Only scripts of 1.2 have it |
 | view | `resend` | `id`: a number | sends an event again under its id, also one that has its result |
@@ -412,6 +449,7 @@ A run end runs the conformance program, which the contract specifies: a window w
 | `rules` | the offline table the run sent last, the objects of a frame's `rules` in its order: `[{"handle": 2, "event": "change", "offline": "queue"}]`; `[]` when it is empty |
 | `assets` | `[[name, url], …]`, the assets it can load, in the order of the last `welcome`. Only scripts of 1.2 name it |
 | `classes` | `[[class, [ancestor, …]], …]`, for the classes in its tree the run told of. Only scripts of 1.2 name it |
+| `rectangles` | `[[path, [left, top, width, height]], …]`, for the nodes in its tree the run said a place of, in tree order. Only scripts of 1.3 name it |
 | `tree` | what the view shows, an array of root nodes; `[]` before the first tree |
 
 A node of `tree` is an object with exactly these members:
@@ -432,7 +470,7 @@ A step of `run/` and `view/` never names `tree`; the last step of a gallery sess
 
 A key path is the array of keys from a root node down: `["w", "name"]` is the child `"name"` of the root `"w"`. Every other key of the step is a pattern for the member of the state with that name.
 
-**5. The report.** The player stops at the first step that fails. The end conforms to wire 1.0 when every script of its side without a `minor` passes, to 1.1 when those with `minor` 1 pass too, and to 1.2 when those of its side in `1.2/` do as well. The scripts see the wire only. That a view shows neither its code nor its token, in a log, an error or its state, is a rule they cannot check: test it in the end's own language.
+**5. The report.** The player stops at the first step that fails. The end conforms to wire 1.0 when every script of its side without a `minor` passes, to 1.1 when those with `minor` 1 pass too, to 1.2 when those of its side in `1.2/` do as well, and to 1.3 with those in `1.3/`. The scripts see the wire only. That a view shows neither its code nor its token, in a log, an error or its state, is a rule they cannot check: test it in the end's own language.
 
 In Lisp `(ui-wire.conformance:run-conformance-script pathname)` plays a script against the reference end, and `:harness` puts another end under test. `conformance-report-passed-p` says whether it passed; `conformance-report-failures` has `(:step N :expected E :got G)`, steps counted from 0. `G` is the message or the state as JSON. For an `expect` it is `NIL` when nothing came and `:CLOSED` when the channel is closed. It is a string, the text of the error, when a method of the harness signalled or the step is of no known kind.
 

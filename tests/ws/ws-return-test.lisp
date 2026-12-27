@@ -53,3 +53,27 @@
       (ok (equal (ui:ui-restoration run (wire:wire-view-id view))
                  '((("w" "name") :caret 2))))
       (wire:wire-view-close view))))
+
+;;; 0.13.0 (#33): rectangles over a socket. Nobody pumps the endpoint here.
+
+(deftest rectangles-over-a-socket
+  (let ((server nil) (width 100))
+    (flet ((lay-out (views)
+             (dolist (view views)
+               (wire:wire-send-layout server view 1 `((2 0 0 ,width 40))))))
+      (with-session (run endpoint box listener :after-turn #'lay-out)
+        (setf server endpoint)
+        (let* ((view (wire:make-wire-view :principal "Ada" :minor 3))
+               (channel (join run endpoint box listener view)))
+          (ok (equal (wire:wire-view-rectangle view '("w" "name")) '(0 0 100 40)))
+          (dotimes (i 20)
+            (setf width (+ 200 i))
+            (lay-out '(1)))
+          (settle run endpoint box view)
+          (ok (equal (wire:wire-view-rectangle view '("w" "name")) '(0 0 219 40)) "the last one")
+          (wire:channel-close channel)
+          (settle run endpoint box view)
+          (setf width 300)
+          (join run endpoint box listener view)
+          (ok (equal (wire:wire-view-rectangle view '("w" "name")) '(0 0 300 40)) "after a return")
+          (wire:wire-view-close view))))))

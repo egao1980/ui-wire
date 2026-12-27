@@ -6,7 +6,7 @@
 
 (defun wire-versions ()
   "The versions this wire speaks, (major minor) each."
-  (list (list 1 2)))
+  (list (list 1 3)))
 
 (defparameter *event-field*
   '(:record ((:id :count))
@@ -57,6 +57,10 @@
                                          ((:reason :name) (:text :text) (:current :value :kept))))))
               ())
     (:link :to-view ((:link (:one-of :detached))) ((:reason :name)))
+    (:layout :to-view
+             ((:commit :count)
+              (:rectangles (:list (:tuple :count (:tuple :offset :offset :extent :extent)))))
+             ())
     (:restoration :both ((:entries (:list :entry))) ((:replace :flag)))
     (:ping :both () ((:n :value)))
     (:pong :both () ((:n :value)))

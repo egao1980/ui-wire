@@ -1,0 +1,23 @@
+{
+  "name": "layout",
+  "end": "run",
+  "about": "The program puts nodes somewhere: the view is told, for the commit it has, without a frame. A view that came is told only when it has acknowledged its first frame, for its facts are there by then. A node the view does not have is left out. A layout comes after the frame of its commit.",
+  "steps": [
+    {"send": {"type": "hello", "versions": [1], "principal": "Ada", "minor": 3}},
+    {"expect": {"type": "welcome", "version": [1, 3], "run": {"$bind": "run"}, "view": 1, "commit": 1}},
+    {"expect": {"type": "frame", "kind": "tree", "commit": 1}},
+    {"do": "layout", "rectangles": [[2, [0, 0, 180, 40]], [3, [-8, 40, 180, 40]], [99, [0, 0, 1, 1]]]},
+    {"expect-none": true},
+    {"send": {"type": "ack", "commit": 1, "results": 0}},
+    {"expect": {"type": "layout", "commit": 1, "rectangles": [[2, [0, 0, 180, 40]], [3, [-8, 40, 180, 40]]]}},
+    {"expect": {"type": "ping", "n": {"$bind": "n"}}},
+    {"send": {"type": "pong", "n": {"$ref": "n"}}},
+    {"expect-none": true},
+    {"do": "message", "message": [{"$kw": "bump"}]},
+    {"do": "layout", "rectangles": [[4, [0, 80, 20, 40]]]},
+    {"expect": {"type": "frame", "kind": "ops", "commit": 2, "from": 1}},
+    {"expect": {"type": "layout", "commit": 2, "rectangles": [[4, [0, 80, 20, 40]]]}},
+    {"expect": {"type": "ping"}},
+    {"expect-none": true}
+  ]
+}
