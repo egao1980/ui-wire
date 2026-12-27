@@ -24,6 +24,9 @@ no secret."))
 (defgeneric wire-endpoint-credentials (endpoint)
   (:documentation "The CREDENTIAL-STORE of ENDPOINT, or NIL."))
 
+(defgeneric wire-endpoint-max-message-size (endpoint)
+  (:documentation "The characters a message to ENDPOINT may have, or NIL for any number."))
+
 (defgeneric wire-connection-state (connection)
   (:documentation "The state of CONNECTION: :HANDSHAKE, :ATTACHED or :CLOSED."))
 
@@ -47,7 +50,7 @@ attach, with no store, and when :AUTHENTICATE accepted the hello."))
            :documentation "What a view of 1.2 is told of assets, (name . url) each.")
    (versions :initarg :versions :reader endpoint-versions :documentation "The majors it speaks.")
    (program :initarg :program :reader endpoint-program)
-   (max-message-size :initarg :max-message-size :reader endpoint-max-message-size
+   (max-message-size :initarg :max-message-size :reader wire-endpoint-max-message-size
                      :documentation "The characters an inbound message may have, or NIL.")
    (lock :initform (bordeaux-threads:make-lock "ui-wire endpoint") :reader endpoint-lock)
    (connections :initform '() :accessor endpoint-connections :documentation "Newest first.")
@@ -77,7 +80,11 @@ attach, with no store, and when :AUTHENTICATE accepted the hello."))
             :documentation "True: the channel is closed once the outbox is empty.")
    (broken :initform nil :accessor connection-broken :documentation "True once a send failed.")
    (served :initform nil :accessor connection-served
-           :documentation "True when a thread serves it: what is said is sent at once."))
+           :documentation "True when a thread serves it: what is said is sent at once.")
+   (handed :initform 0 :accessor connection-handed
+           :documentation "The texts in the run's queue. Guarded by LOCK, as is HANDED-SIZE.")
+   (handed-size :initform 0 :accessor connection-handed-size
+                :documentation "The characters of those texts."))
   (:documentation "One channel to an endpoint, made by WIRE-ACCEPT."))
 
 (defclass wire-transport (ui-protocol:ui-transport)
@@ -212,7 +219,7 @@ any ack, NIL and NIL for a view ENDPOINT did not attach or that was given up."
   (connection-state connection))
 
 (defmethod end-limit ((connection wire-connection))
-  (endpoint-max-message-size (connection-endpoint connection)))
+  (wire-endpoint-max-message-size (connection-endpoint connection)))
 
 (defun warn-of-fault (channel operation condition)
   "A dropped link (WIRE-CHANNEL-CLOSED, a STREAM-ERROR) is no news. Another error is a
@@ -247,6 +254,21 @@ fault of the channel class: warn, and leave its report out, which may quote a me
     (when (and transport (eq (transport-connection transport) connection))
       (setf (transport-connection transport) nil))
     (hang-up (connection-channel connection))))
+
+(defun wire-connection-close (connection)
+  "Close CONNECTION, from any thread; the peer reads :EOF. Returns CONNECTION. Idempotent.
+Its view, if any, is away, and may return, once the run end has read the end of the channel:
+the thread of WIRE-SERVE does, or else the next WIRE-PUMP. A connection that never said
+hello and that nobody serves is closed at once, and its endpoint has forgotten it."
+  (let ((endpoint (connection-endpoint connection)))
+    (hang-up (connection-channel connection))
+    (bordeaux-threads:with-lock-held ((endpoint-lock endpoint))
+      (when (and (eq (connection-state connection) :handshake)
+                 (not (connection-served connection)))
+        (setf (connection-state connection) :closed
+              (endpoint-connections endpoint)
+              (remove connection (endpoint-connections endpoint))))))
+  connection)
 
 (defun send-outbox (connection)
   "Send what waits, in order. False when a send failed."
@@ -646,6 +668,11 @@ after it. Whatever else happens, the store has no such credential, and it is dea
 
 (defun take-channel (connection transport hello)
   "TRANSPORT speaks over CONNECTION from now on."
+  (let ((endpoint (connection-endpoint connection)))
+    ;; WIRE-CONNECTION-CLOSE on another thread may have taken it off the list while its
+    ;; hello was handled. It has a view now, and its end is still to be read.
+    (bordeaux-threads:with-lock-held ((endpoint-lock endpoint))
+      (pushnew connection (endpoint-connections endpoint))))
   (setf (connection-capabilities connection) (getf hello :capabilities)
         (connection-transport connection) transport
         (transport-connection transport) connection
@@ -904,6 +931,34 @@ value of UI-RUN-ENQUEUE-CALL does not tell: it is NIL on a live run too."
       (ui-protocol:ui-run-enqueue-call run function)
       t)))
 
+(defconstant +max-handed+ 64
+  "The texts of one connection that may wait in the run's queue.")
+
+(defconstant +max-handed-size+ 1048576
+  "The characters after which no other text of a connection goes into the run's queue.")
+
+(defun note-handed (connection count size)
+  (bordeaux-threads:with-lock-held ((connection-lock connection))
+    (incf (connection-handed connection) count)
+    (incf (connection-handed-size connection) size)))
+
+(defun run-has-room-p (connection)
+  (bordeaux-threads:with-lock-held ((connection-lock connection))
+    (and (< (connection-handed connection) +max-handed+)
+         (< (connection-handed-size connection) +max-handed-size+))))
+
+(defun hand-to-run (connection text)
+  "Have the run handle TEXT, or :EOF. False when it is over. While the run is behind with
+what CONNECTION said, this waits, and the channel holds the peer back."
+  (let ((size (if (stringp text) (length text) 0)))
+    (loop until (or (run-has-room-p connection)
+                    (not (ui-protocol:ui-run-live-p (connection-run connection))))
+          do (sleep 1/50))
+    (note-handed connection 1 size)
+    (give-to-run connection (lambda ()
+                              (unwind-protect (take-text connection text)
+                                (note-handed connection -1 (- size)))))))
+
 (defun await-close (connection)
   "Return when the run's thread has closed CONNECTION, or when the run is over: it may end
 with the call still in its queue."
@@ -922,7 +977,7 @@ looks whether the session is over: a peer that says nothing would not make anybo
                              (give-to-run connection (lambda () (end-session connection))))
                         (await-close connection)
                         (refuse-orphan connection)))
-                   ((give-to-run connection (lambda () (take-text connection text)))
+                   ((hand-to-run connection text)
                     (when (eq text :eof) (await-close connection)))
                    ((eq text :eof) (shut connection))
                    (t (refuse-orphan connection))))))
