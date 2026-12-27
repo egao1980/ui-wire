@@ -1,5 +1,5 @@
 (defsystem "ui-wire"
-  :version "0.13.0"
+  :version "0.14.0"
   :description "The versioned wire between a ui-protocol run and a view that is not Lisp or not in the same image: messages, their JSON encoding, at-most-once events with acknowledgements, resync, credentials and pairing, and a conformance suite for both ends (slice UW)"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -183,6 +183,7 @@
                (:file "notes-test")
                (:file "fact-limits-test")
                (:file "layout-test")
+               (:file "note-limits-test")
                (:static-file "older-ends.txt"))
   :perform (test-op (o c)
                     ;; RUN-SUITE, not RUN: ROVE:RUN calls LOAD-SYSTEM, a recursive OPERATE
