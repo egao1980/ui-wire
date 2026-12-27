@@ -1,0 +1,40 @@
+{
+  "name": "return-unread",
+  "end": "run",
+  "about": "What was sent on a channel that broke may never have been read, and only the view knows. A view that returns with no commit and acknowledged none has nothing: the run answers the tree, not the ops since the last frame it handed over. A view that returns with a commit from before a new offline table gets the table with the ops, since the frame that brought it may be the one it missed; with the table's commit it does not.",
+  "steps": [
+    {"send": {"type": "hello", "versions": [1], "principal": "Ada"}},
+    {"expect": {"type": "welcome", "run": {"$bind": "run"}, "view": {"$bind": "view"}, "commit": 1}},
+    {"expect": {"type": "frame", "kind": "tree", "commit": 1}},
+    {"do": "break"},
+    {"do": "connect"},
+    {"send": {"type": "hello", "versions": [1], "principal": "Ada", "view": {"$ref": "view"}}},
+    {"expect": {"type": "welcome", "run": {"$ref": "run"}, "view": {"$ref": "view"}, "commit": 1}},
+    {"expect": {"type": "frame", "kind": "tree", "commit": 1, "from": null, "keys": [[1, "w"], [2, "name"], [3, "save"], [4, "count"], [5, "ask"]]}},
+    {"expect-none": true},
+    {"do": "message", "message": {"$kw": "ask"}},
+    {"expect": {"type": "frame", "kind": "ops", "commit": 2, "from": 1,
+                "rules": [
+                  {"handle": 2, "event": "change", "offline": "queue"},
+                  {"handle": 3, "event": "click", "offline": "block"},
+                  {"handle": 5, "event": "click", "offline": "queue"},
+                  {"handle": 6, "event": "close", "offline": "queue"}]}},
+    {"do": "break"},
+    {"do": "connect"},
+    {"send": {"type": "hello", "versions": [1], "principal": "Ada", "view": {"$ref": "view"}, "run": {"$ref": "run"}, "commit": 1}},
+    {"expect": {"type": "welcome", "view": {"$ref": "view"}, "commit": 2}},
+    {"expect": {"type": "frame", "kind": "ops", "commit": 2, "from": 1,
+                "rules": [
+                  {"handle": 2, "event": "change", "offline": "queue"},
+                  {"handle": 3, "event": "click", "offline": "block"},
+                  {"handle": 5, "event": "click", "offline": "queue"},
+                  {"handle": 6, "event": "close", "offline": "queue"}]}},
+    {"expect-none": true},
+    {"do": "break"},
+    {"do": "connect"},
+    {"send": {"type": "hello", "versions": [1], "principal": "Ada", "view": {"$ref": "view"}, "run": {"$ref": "run"}, "commit": 2}},
+    {"expect": {"type": "welcome", "view": {"$ref": "view"}, "commit": 2}},
+    {"expect": {"type": "frame", "kind": "ops", "commit": 2, "from": 2, "ops": [], "rules": null}},
+    {"expect-none": true}
+  ]
+}

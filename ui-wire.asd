@@ -90,6 +90,7 @@
                                    (:static-file "ops-frames.json") (:static-file "other-run.json")
                                    (:static-file "queued-stale.json") (:static-file "restoration.json")
                                    (:static-file "resync.json") (:static-file "return-principal.json")
+                                   (:static-file "return-unread.json")
                                    (:static-file "second-hello.json") (:static-file "take-over.json")
                                    (:static-file "token.json") (:static-file "unknown-message.json")
                                    (:static-file "version-refused.json")))
@@ -169,6 +170,7 @@
                (:file "older-ends-test")
                (:file "wire-1-2-test")
                (:file "limits-test")
+               (:file "return-test")
                (:static-file "older-ends.txt"))
   :perform (test-op (o c)
                     ;; RUN-SUITE, not RUN: ROVE:RUN calls LOAD-SYSTEM, a recursive OPERATE

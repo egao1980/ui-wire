@@ -7,7 +7,7 @@
   '("ack-watermark" "at-most-once" "attach-tree" "away-timeout" "break-return" "bye"
     "denied" "denied-attach" "empty-frame" "end-frame" "events-results" "facts"
     "malformed" "not-attached" "ops-frames" "other-run" "queued-stale" "restoration"
-    "resync" "return-principal" "second-hello" "take-over" "token" "unknown-message"
+    "resync" "return-principal" "return-unread" "second-hello" "take-over" "token" "unknown-message"
     "version-refused")
   "The scripts for an implementation of the run end.")
 

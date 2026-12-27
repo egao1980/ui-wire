@@ -1,7 +1,7 @@
 {
   "name": "break-return",
   "end": "run",
-  "about": "A channel that drops leaves the view away; a hello on a new channel that names the view id, the run id and the commit the view has brings it back. The run answers welcome, then the ops since that commit while it keeps them (this run keeps one commit), else the tree. Without a commit the run counts from the last frame it handed over.",
+  "about": "A channel that drops leaves the view away; a hello on a new channel that names the view id, the run id and the commit the view has brings it back. The run answers welcome, then the ops since that commit while it keeps them (this run keeps one commit), else the tree. Without a commit the run counts from the commit the view acknowledged last.",
   "setup": {"commit-history": 1},
   "steps": [
     {"send": {"type": "hello", "versions": [1], "principal": "Ada"}},
@@ -22,6 +22,7 @@
     {"expect": {"type": "welcome", "view": {"$ref": "view"}, "commit": 4}},
     {"expect": {"type": "frame", "kind": "tree", "commit": 4, "from": null, "keys": [[1, "w"], [2, "name"], [3, "save"], [4, "count"], [5, "ask"]]}},
     {"expect-none": true},
+    {"send": {"type": "ack", "commit": 4, "results": 0}},
     {"do": "break"},
     {"do": "message", "message": [{"$kw": "bump"}]},
     {"do": "connect"},
