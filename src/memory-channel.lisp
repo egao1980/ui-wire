@@ -7,10 +7,10 @@
   "One direction of a pair."
   (texts '() :type list)                ; newest first
   (ready '() :type list)                ; oldest first
-  (arrived (bordeaux-threads:make-condition-variable)))
+  (arrived (bt2:make-condition-variable :name "ui-wire memory channel")))
 
 (defstruct (pair (:constructor make-pair ()))
-  (lock (bordeaux-threads:make-lock "ui-wire memory channel"))
+  (lock (bt2:make-lock :name "ui-wire memory channel"))
   (closed nil))
 
 (defclass memory-channel (wire-channel)
@@ -27,10 +27,10 @@
 
 (defmethod channel-send ((channel memory-channel) text)
   (let ((pair (channel-pair channel)) (lane (channel-outbound channel)))
-    (bordeaux-threads:with-lock-held ((pair-lock pair))
+    (bt2:with-lock-held ((pair-lock pair))
       (unless (pair-closed pair)
         (push text (lane-texts lane))
-        (bordeaux-threads:condition-notify (lane-arrived lane))
+        (bt2:condition-notify (lane-arrived lane))
         (return-from channel-send text)))
     (error 'wire-channel-closed :reason :closed :channel channel
                                 :text "the channel is closed")))
@@ -51,21 +51,22 @@
   (let ((pair (channel-pair channel))
         (lane (channel-inbound channel))
         (deadline (deadline-after timeout)))
-    (bordeaux-threads:with-lock-held ((pair-lock pair))
+    (bt2:with-lock-held ((pair-lock pair))
       (loop
         (let ((text (lane-take lane)) (left (seconds-until deadline)))
           (cond (text (return text))
                 ((pair-closed pair) (return :eof))
                 ((<= left 0) (return nil))
-                (t (bordeaux-threads:condition-wait (lane-arrived lane) (pair-lock pair)
-                                                    :timeout left))))))))
+                (t (bt2:condition-wait (lane-arrived lane) (pair-lock pair)
+                                       :timeout left))))))))
 
 (defmethod channel-close ((channel memory-channel))
   (let ((pair (channel-pair channel)))
-    (bordeaux-threads:with-lock-held ((pair-lock pair))
+    (bt2:with-lock-held ((pair-lock pair))
       (setf (pair-closed pair) t)
-      (bordeaux-threads:condition-notify (lane-arrived (channel-inbound channel)))
-      (bordeaux-threads:condition-notify (lane-arrived (channel-outbound channel)))))
+      ;; Every receiver, at either end: each of them reads the end.
+      (bt2:condition-broadcast (lane-arrived (channel-inbound channel)))
+      (bt2:condition-broadcast (lane-arrived (channel-outbound channel)))))
   nil)
 
 (defmethod channel-open-p ((channel memory-channel))

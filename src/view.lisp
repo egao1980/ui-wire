@@ -137,8 +137,12 @@ not http or https with a host, or has a user, a query, a fragment or a step up, 
 
 ID, CLASS, ROOT, PRINCIPAL, TOKEN, VERSIONS (majors) and CAPABILITIES (a plist) go into
 its hello. REPORTS: which prop an event reports the new value of, so that the view shows it
-at once: an alist of events and props, as ((:change . :value)), or a function of a node's
-class and the event that returns the prop or NIL. ADMISSION-RULES: see WIRE-ADMISSION-RULES.
+at once. T: what ui-protocol says of the node's class (UI-REPORTED-PROPS), as every backend
+does. A list of rows, the first that fits: (CLASS EVENT PROP) for the nodes of one class,
+(EVENT . PROP) for those of any, as (:CHANGE . :VALUE). A function of the class and the event
+that returns the prop or NIL. NIL, the default: none. The tree then holds what the user
+entered, in a secret field too: it is the user's side. ADMISSION-RULES: see
+WIRE-ADMISSION-RULES.
 MAX-MESSAGE-SIZE: the characters an inbound message may have, NIL for any number; a longer
 one is malformed and is not decoded.
 
@@ -157,6 +161,8 @@ A TOKEN or a PAIRING that is no string signals WIRE-CREDENTIAL-ERROR, reason :NO
 with the restart USE-VALUE."
   (check-type max-message-size size-limit)
   (check-type minor (integer 0 2))
+  (check-type reports (satisfies reports-p)
+              "T, a function, or a list of (CLASS EVENT PROP) and (EVENT . PROP) rows")
   (let ((code (secret-of pairing)))
     (make-instance 'wire-view :id id :class class :root root :principal principal
                               :token (secret-of token) :code code
@@ -319,12 +325,28 @@ The pairing code of a view goes on its first channel only."
     (set-prop node (event-prop event) (first (event-payload event))))
   (list :id (event-id event) :status (if (eq status :waiting) :queued status)))
 
+(defun reports-p (object)
+  "True when OBJECT is a :REPORTS of MAKE-WIRE-VIEW."
+  (flet ((row-p (row)
+           (and (consp row)
+                (symbolp (car row))
+                (if (consp (cdr row))
+                    (and (null (cdr (last row))) (= (length row) 3) (every #'symbolp row))
+                    (and (cdr row) (symbolp (cdr row)))))))
+    (or (eq object t)
+        (functionp object)
+        (and (listp object) (null (cdr (last object))) (every #'row-p object)))))
+
 (defun reported-prop (view class event)
   "The prop whose new value EVENT of a node of CLASS reports, or NIL."
   (let ((reports (view-reports view)))
-    (if (functionp reports)
-        (funcall reports class event)
-        (cdr (assoc event reports)))))
+    (cond ((eq reports t) (second (assoc event (ui-protocol:ui-reported-props class))))
+          ((functionp reports) (funcall reports class event))
+          (t (loop for (first . rest) in reports
+                   when (if (consp rest)
+                            (and (eq first class) (eq (first rest) event))
+                            (eq first event))
+                     return (if (consp rest) (second rest) rest))))))
 
 (defun node-there (view key-path)
   "The node at KEY-PATH, or a WIRE-ERROR of reason :MISSING."
