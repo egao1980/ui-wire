@@ -172,6 +172,7 @@
                (:file "limits-test")
                (:file "return-test")
                (:file "notes-test")
+               (:file "fact-limits-test")
                (:static-file "older-ends.txt"))
   :perform (test-op (o c)
                     ;; RUN-SUITE, not RUN: ROVE:RUN calls LOAD-SYSTEM, a recursive OPERATE

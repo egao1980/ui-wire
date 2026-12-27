@@ -58,6 +58,10 @@ attach, with no store, and when :AUTHENTICATE accepted the hello."))
    (program :initarg :program :reader endpoint-program)
    (max-message-size :initarg :max-message-size :reader wire-endpoint-max-message-size
                      :documentation "The characters an inbound message may have, or NIL.")
+   (max-facts :initarg :max-facts :reader endpoint-max-facts
+              :documentation "The facts one view may have, or NIL.")
+   (max-fact-size :initarg :max-fact-size :reader endpoint-max-fact-size
+                  :documentation "The characters of the name and value of a fact, or NIL.")
    (lock :initform (bordeaux-threads:make-lock "ui-wire endpoint") :reader endpoint-lock)
    (connections :initform '() :accessor endpoint-connections :documentation "Newest first.")
    (transports :initform (make-hash-table :test #'equal) :reader endpoint-transports
@@ -125,6 +129,8 @@ older one may not have it.")
 the view acknowledges the result.")
    (acked-commit :initform nil :accessor transport-acked-commit)
    (acked-results :initform 0 :accessor transport-acked-results)
+   (facts :initform (make-hash-table :test #'equal) :reader transport-facts
+          :documentation "Name -> value: the facts the view has in the run.")
    (taken :initform (make-hash-table :test #'equal) :reader transport-taken
           :documentation "Key path -> (SAID . KEPT): the restoration state the view said last, and
 what the record had of it then.")
@@ -145,7 +151,8 @@ across channels."))
 (defun make-wire-endpoint (run &key run-id authenticate credentials attach-rules assets
                                  (versions '(1))
                                  (admission-rules (wire-admission-rules))
-                                 (max-message-size *max-message-size*))
+                                 (max-message-size *max-message-size*)
+                                 (max-facts 1024) (max-fact-size 4096))
   "The run end of the wire for RUN.
 
 RUN-ID: a string that names this run to a view that returns; the default is unique.
@@ -158,6 +165,10 @@ a network. ATTACH-RULES: a policy-protocol POLICY that forbids more than WIRE-AT
 VERSIONS: the majors it speaks. ADMISSION-RULES: see WIRE-ADMISSION-RULES.
 MAX-MESSAGE-SIZE: the characters an inbound message may have, NIL for any number; a longer
 one is malformed and is not decoded.
+MAX-FACTS: the facts one view may have at a time, NIL for any number. MAX-FACT-SIZE: the
+characters of the name and the value of one, as JSON. A fact beyond either is not taken and
+is answered with one error, reason malformed, for the message. Each new fact costs the run
+more than the one before it, whichever view reports it.
 
 ASSETS: an alist of asset names, as an IMAGE or an ICON has them, and URLs. Every view of
 wire 1.2 is told the whole table in its welcome, whatever part of the program it shows. An
@@ -167,6 +178,8 @@ another signals WIRE-ASSET-ERROR. The wire serves no asset, and a view cannot as
   (check-type credentials (or null credential-store))
   (check-type attach-rules (or null policy-protocol:policy))
   (check-type max-message-size size-limit)
+  (check-type max-facts size-limit)
+  (check-type max-fact-size size-limit)
   (make-instance 'wire-endpoint :run run
                                 :run-id (or run-id (fresh-run-id))
                                 :authenticate authenticate
@@ -175,7 +188,8 @@ another signals WIRE-ASSET-ERROR. The wire serves no asset, and a view cannot as
                                 :assets (declared-assets assets)
                                 :versions versions
                                 :program (admission-program :run admission-rules)
-                                :max-message-size max-message-size))
+                                :max-message-size max-message-size
+                                :max-facts max-facts :max-fact-size max-fact-size))
 
 (defun wire-endpoint-authenticated-p (endpoint)
   "True when ENDPOINT was made with :AUTHENTICATE or :CREDENTIALS, so that no hello is taken
@@ -896,12 +910,40 @@ is left out: NIL would say that the value is NIL."
 ;;; a hand-off or the program may have written the entry meanwhile. The run tells by what it
 ;;; took from the view last. Where another wrote, the run's entry stays and the view is told.
 
+(defun refused-fact (connection name value)
+  "Why the fact NAME with VALUE is not taken from the view of CONNECTION, or NIL. One may
+always go."
+  (let* ((endpoint (connection-endpoint connection))
+         (facts (transport-facts (connection-transport connection)))
+         (most (endpoint-max-facts endpoint))
+         (size (endpoint-max-fact-size endpoint)))
+    (cond ((null value) nil)
+          ((and most (>= (hash-table-count facts) most)
+                (not (nth-value 1 (gethash name facts))))
+           (format nil "a view may have ~D facts" most))
+          ((and size (> (length (json-protocol:encode (wire-value (list name value)))) size))
+           (format nil "a fact may have ~D characters" size)))))
+
 (defmethod handle-message ((connection wire-connection) (type (eql :facts)) message)
   (loop with run = (connection-run connection)
         with view = (wire-connection-view connection)
+        with facts = (transport-facts (connection-transport connection))
+        with why-not = nil
         for (name value) in (getf message :facts)
-        do (peer-data (connection message)
-             (ui-protocol:ui-set-view-fact run view name value))))
+        for refusal = (refused-fact connection name value)
+        do (cond (refusal (setf why-not refusal))
+                 ;; A return says every fact again: what the run has costs it nothing.
+                 ((and (connection-returning connection)
+                       value (equal value (gethash name facts))))
+                 (t (peer-data (connection message)
+                      (ui-protocol:ui-set-view-fact run view name value)
+                      (if value
+                          (setf (gethash name facts) value)
+                          (remhash name facts)))))
+        finally (when why-not
+                  (let ((answer (notice :malformed message)))
+                    (setf (getf answer :text) why-not)
+                    (say connection answer)))))
 
 (defun noted-state (key-path entries)
   "The state of KEY-PATH in ENTRIES, or NIL."

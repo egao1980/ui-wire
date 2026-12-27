@@ -126,7 +126,7 @@
 
 (defun fact-of (run view name)
   "The value of the fact NAME of VIEW in RUN, or NIL."
-  (fourth (find name (ui:ui-view-facts run view) :key #'third)))
+  (fourth (find name (ui:ui-view-facts run view) :key #'third :test #'equal)))
 
 (defvar *cut* nil "True while the links of FRAIL channels lose what is on its way.")
 
