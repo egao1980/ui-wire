@@ -4,7 +4,7 @@ The versioned wire between a [ui-protocol](https://github.com/egao1980/ui-protoc
 
 Contract: [ui.md, UW contract](https://github.com/egao1980/cl-stack/blob/main/docs/capabilities/ui.md#uw-contract).
 
-**Status:** 0.15.0. Both ends speak wire version 1.3: 1.1 is credentials and pairing, 1.2 the classes a view does not know, assets and the source of a drop, 1.3 where nodes go in a view that solves no layout. The run end serves ends of every earlier minor; the view end is one of 1.0 unless it is given a pairing code or a `:minor`. The channels (memory, streams, WebSocket) and the conformance suite, with scripts of 1.0, 1.2 and 1.3 for both ends and of 1.1 for the view end, are built and pass their tests.
+**Status:** 0.16.0. Both ends speak wire version 1.3: 1.1 is credentials and pairing, 1.2 the classes a view does not know, assets and the source of a drop, 1.3 where nodes go in a view that solves no layout. The run end serves ends of every earlier minor; the view end is one of 1.0 unless it is given a pairing code or a `:minor`. The channels (memory, streams, WebSocket) and the conformance suite, with scripts of 1.0, 1.2 and 1.3 for both ends and of 1.1 for the view end, are built and pass their tests.
 
 ## What the wire is
 
@@ -480,7 +480,40 @@ A key path is the array of keys from a root node down: `["w", "name"]` is the ch
 
 In Lisp `(ui-wire.conformance:run-conformance-script pathname)` plays a script against the reference end, and `:harness` puts another end under test. `conformance-report-passed-p` says whether it passed; `conformance-report-failures` has `(:step N :expected E :got G)`, steps counted from 0. `G` is the message or the state as JSON. For an `expect` it is `NIL` when nothing came and `:CLOSED` when the channel is closed. It is a string, the text of the error, when a method of the harness signalled or the step is of no known kind.
 
+## Without a thread: a post channel and a view end in JavaScript (0.16.0)
+
+Where a run cannot have a thread of its own (a Lisp image in a web worker, behind `postMessage`), the host calls the run once for each message that arrives. Two pieces serve that.
+
+**A post channel.** `(make-post-channel post &key on-close max-inbox-size)` is a `wire-channel` whose sending side is your function and whose receiving side you feed:
+
+```lisp
+(defvar *posted* '())
+(defvar *channel* (ui-wire:make-post-channel (lambda (text) (push text *posted*))))
+(defvar *connection* (ui-wire:wire-accept endpoint *channel*))
+
+(defun on-message (text)                    ; called by the host, once per message
+  (ui-wire:post-channel-deliver *channel* text)
+  (ui-wire:wire-pump endpoint)              ; judge it: events go to the run
+  (when (ui:ui-run-live-p run) (ui:ui-step run))
+  (ui-wire:wire-pump endpoint)              ; send the results and the frame
+  (shiftf *posted* '()))                    ; newest first: what to post back
+```
+
+`post-channel-deliver` returns true when the text was taken, and `NIL` when the channel is closed or its inbox is full (`max-inbox-size` characters waiting, 4194304 by default): a peer that sends faster than the run reads loses messages and resyncs, it does not grow the image. `channel-send` on a closed channel signals `wire-channel-closed`. `on-close` is called once, when the channel closes. No thread is made by any of it.
+
+**A view end in JavaScript**, in `js/`, with no dependency:
+
+- `wire-view.js`: the view end of the wire with no DOM in it (module `WireView`, for a page, a worker or Node). It keeps the tree, the rules of the admission table, events and their results, acks, resync, returns, facts, assets and rectangles. `new WireView(options)`, `view.connect(channel)`, `view.pump()`, `view.fire(keyPath, event, payload)`, `view.tree`, `view.onchange`. `WireView.portChannel(post)` is the channel for a `postMessage` port: `channel.deliver(text)` when a message comes.
+- `dom-view.js`: `WireDom.mount(view, element)` draws the tree as DOM and turns clicks and input into events. It draws `window`, `stack`, `text`, `heading`, `button`, `link`, `text-input`, `number-input`, `slider`, `checkbox`, `switch`, `select-input`, `progress`, `separator`, `item-list`, `details` and `code-block` of ui-protocol. Every other class (tables, trees, menus, tabs, dialogs, alerts, radio groups, split panes, canvas, `ui-layout:constrained` and the rest) is drawn as the nearest class above it that the run told of and it knows, else as a plain box with its children. It solves no layout and does not place nodes by the rectangles of wire 1.3.
+- `run-conformance.js`: a player of the view scripts for it. `node js/run-conformance.js` plays `view/`, `1.2/view/`, `1.3/view/` and `gallery/`: 49 scripts, and all 49 pass (wire 1.3). They check `wire-view.js`; what `dom-view.js` draws is not under test here.
+
+A page that uses both, with the run in a web worker: `harness/wasm-pages` of [cl-stack-demos](https://github.com/egao1980/cl-stack-demos).
+
 ## Tests
+
+```sh
+node js/run-conformance.js        # the JavaScript view end against the view scripts
+```
 
 ```lisp
 (asdf:test-system "ui-wire")
