@@ -13,3 +13,10 @@ jobs:
     uses: egao1980/cl-repository/.github/workflows/test-system.yml@main
     with:
       system: ui-wire
+
+  # The JavaScript view end (js/) against the view scripts of the conformance suite.
+  js-view:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: node js/run-conformance.js

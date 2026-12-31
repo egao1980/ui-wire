@@ -1,5 +1,5 @@
 (defsystem "ui-wire"
-  :version "0.15.0"
+  :version "0.16.0"
   :description "The versioned wire between a ui-protocol run and a view that is not Lisp or not in the same image: messages, their JSON encoding, at-most-once events with acknowledgements, resync, credentials and pairing, and a conformance suite for both ends (slice UW)"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -32,6 +32,7 @@
                (:file "admission")
                (:file "memory-channel")
                (:file "stream-channel")
+               (:file "post-channel")
                (:file "credentials")
                (:file "assets")
                (:file "attach-policy")
@@ -188,6 +189,8 @@
                (:file "layout-test")
                (:file "note-limits-test")
                (:file "gone-views-test")
+               ;; 0.16.0: a channel with no socket and no thread (ui-wire#47).
+               (:file "post-channel-test")
                (:static-file "older-ends.txt"))
   :perform (test-op (o c)
                     ;; RUN-SUITE, not RUN: ROVE:RUN calls LOAD-SYSTEM, a recursive OPERATE
